@@ -82,8 +82,13 @@ void SetForeground(bool on) {
 
 // SDL's display mode in landscape: the window is not up yet when the settings load
 app::Mode ScreenMode() {
-    // the headset's screen in the room, not the activity's window, which the headset never shows
-    if (xr::kEnabled) return {xr::kScreenWidth, xr::kScreenHeight};
+    // the headset: an eye's image, which the game renders for in play (the screen in the room takes the same
+    // frame letterboxed), not the activity's window, which the headset never shows
+    if (xr::kEnabled) {
+        uint32_t w = 0, h = 0;
+        xr::RenderSize(w, h);
+        return {w, h};
+    }
     if (g_window) {
         int w = 0, h = 0;
         host::WindowPixels(w, h);

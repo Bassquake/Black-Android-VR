@@ -763,7 +763,21 @@ uint64_t VertexKey(const State& s, const Assembled& a, const DrawShaders& sh) {
 }
 
 std::string VertexHlsl(const State& s, const Assembled& a, const DrawShaders& sh) {
-    if (sh.prog) return VertexProgram(*s.vs, a.regs, a.decode);
+    if (sh.prog) {
+        std::string src = VertexProgram(*s.vs, a.regs, a.decode);
+        // the headset: the game's own vertex shaders keep their maths, and their clip space position takes the
+        // eye's change after it (wvp, unused by them: identity but for the scene's perspective draws in stereo).
+        // ext.x < 0: every vertex takes wvp; else w of 1 (drawn in screen space) takes the HUD's panel when
+        // ext.x > 0 (ext: x y scale, z w offset), or nothing; see Draw
+        if (xr::kEnabled) {
+            const std::string from = "    o.pos = q;\n";
+            if (size_t at = src.find(from); at != std::string::npos)
+                src.replace(at, from.size(),
+                            "    float4 hud = float4(q.x * ext.x + q.w * ext.z, q.y * ext.y + q.w * ext.w, q.z, q.w);\n"
+                            "    o.pos = ext.x < 0 || abs(q.w - 1) > 1e-4 ? mul(q, wvp) : (ext.x > 0 ? hud : q);\n");
+        }
+        return src;
+    }
     return FixedVertexHlsl(a.regs, a.pretransformed, a.decode, sh.fk);
 }
 
@@ -862,6 +876,47 @@ void MatMul(const float* x, const float* y, float* o) {
                              x[r * 4 + 3] * y[12 + col];
 }
 
+// a 4x4's inverse by cofactors; false when singular
+bool Invert4(const float* m, float* o) {
+    float inv[16];
+    inv[0] = m[5] * m[10] * m[15] - m[5] * m[11] * m[14] - m[9] * m[6] * m[15] + m[9] * m[7] * m[14] +
+             m[13] * m[6] * m[11] - m[13] * m[7] * m[10];
+    inv[4] = -m[4] * m[10] * m[15] + m[4] * m[11] * m[14] + m[8] * m[6] * m[15] - m[8] * m[7] * m[14] -
+             m[12] * m[6] * m[11] + m[12] * m[7] * m[10];
+    inv[8] = m[4] * m[9] * m[15] - m[4] * m[11] * m[13] - m[8] * m[5] * m[15] + m[8] * m[7] * m[13] +
+             m[12] * m[5] * m[11] - m[12] * m[7] * m[9];
+    inv[12] = -m[4] * m[9] * m[14] + m[4] * m[10] * m[13] + m[8] * m[5] * m[14] - m[8] * m[6] * m[13] -
+              m[12] * m[5] * m[10] + m[12] * m[6] * m[9];
+    inv[1] = -m[1] * m[10] * m[15] + m[1] * m[11] * m[14] + m[9] * m[2] * m[15] - m[9] * m[3] * m[14] -
+             m[13] * m[2] * m[11] + m[13] * m[3] * m[10];
+    inv[5] = m[0] * m[10] * m[15] - m[0] * m[11] * m[14] - m[8] * m[2] * m[15] + m[8] * m[3] * m[14] +
+             m[12] * m[2] * m[11] - m[12] * m[3] * m[10];
+    inv[9] = -m[0] * m[9] * m[15] + m[0] * m[11] * m[13] + m[8] * m[1] * m[15] - m[8] * m[3] * m[13] -
+             m[12] * m[1] * m[11] + m[12] * m[3] * m[9];
+    inv[13] = m[0] * m[9] * m[14] - m[0] * m[10] * m[13] - m[8] * m[1] * m[14] + m[8] * m[2] * m[13] +
+              m[12] * m[1] * m[10] - m[12] * m[2] * m[9];
+    inv[2] = m[1] * m[6] * m[15] - m[1] * m[7] * m[14] - m[5] * m[2] * m[15] + m[5] * m[3] * m[14] +
+             m[13] * m[2] * m[7] - m[13] * m[3] * m[6];
+    inv[6] = -m[0] * m[6] * m[15] + m[0] * m[7] * m[14] + m[4] * m[2] * m[15] - m[4] * m[3] * m[14] -
+             m[12] * m[2] * m[7] + m[12] * m[3] * m[6];
+    inv[10] = m[0] * m[5] * m[15] - m[0] * m[7] * m[13] - m[4] * m[1] * m[15] + m[4] * m[3] * m[13] +
+              m[12] * m[1] * m[7] - m[12] * m[3] * m[5];
+    inv[14] = -m[0] * m[5] * m[14] + m[0] * m[6] * m[13] + m[4] * m[1] * m[14] - m[4] * m[2] * m[13] -
+              m[12] * m[1] * m[6] + m[12] * m[2] * m[5];
+    inv[3] = -m[1] * m[6] * m[11] + m[1] * m[7] * m[10] + m[5] * m[2] * m[11] - m[5] * m[3] * m[10] -
+             m[9] * m[2] * m[7] + m[9] * m[3] * m[6];
+    inv[7] = m[0] * m[6] * m[11] - m[0] * m[7] * m[10] - m[4] * m[2] * m[11] + m[4] * m[3] * m[10] +
+             m[8] * m[2] * m[7] - m[8] * m[3] * m[6];
+    inv[11] = -m[0] * m[5] * m[11] + m[0] * m[7] * m[9] + m[4] * m[1] * m[11] - m[4] * m[3] * m[9] -
+              m[8] * m[1] * m[7] + m[8] * m[3] * m[5];
+    inv[15] = m[0] * m[5] * m[10] - m[0] * m[6] * m[9] - m[4] * m[1] * m[10] + m[4] * m[2] * m[9] +
+              m[8] * m[1] * m[6] - m[8] * m[2] * m[5];
+    float det = m[0] * inv[0] + m[1] * inv[4] + m[2] * inv[8] + m[3] * inv[12];
+    if (std::fabs(det) < 1e-20f) return false;
+    for (int i = 0; i < 16; i++) o[i] = inv[i] / det;
+    return true;
+}
+
 void Transpose(const float* m, float* o) {
     for (int r = 0; r < 4; r++)
         for (int col = 0; col < 4; col++) o[col * 4 + r] = m[r * 4 + col];
@@ -883,10 +938,11 @@ constexpr size_t kTsProjection = 3;
 constexpr size_t kTsTexture0 = 16;
 constexpr size_t kTsWorld = 256;
 
-void FillTransformConstants(const State& s, GuestExtent size, DrawConstants& c) {
+// view and projection: the state's, or in the headset an eye's in place of the game camera's
+void FillTransformConstants(const State& s, GuestExtent size, const float* view, const float* proj, DrawConstants& c) {
     float wv[16], wvp[16];
-    MatMul(s.transforms[kTsWorld].data(), s.transforms[kTsView].data(), wv);
-    MatMul(wv, s.transforms[kTsProjection].data(), wvp);
+    MatMul(s.transforms[kTsWorld].data(), view, wv);
+    MatMul(wv, proj, wvp);
     const auto& v = s.viewport;
     float sx = float(v.w) / size.w, sy = float(v.h) / size.h;
     float ox = (2.0f * v.x + v.w) / size.w - 1, oy = 1 - (2.0f * v.y + v.h) / size.h;
@@ -924,11 +980,11 @@ void LightToView(const std::array<uint32_t, 26>& l, const float* vm, float (&o)[
     o[6][1] = std::cos(f[25] * 0.5f);
 }
 
-void FillLightConstants(const State& s, const FixedKey& fk, DrawConstants& c) {
+// the lights into the space of the view the draw is seen from (vm)
+void FillLightConstants(const State& s, const FixedKey& fk, const float* vm, DrawConstants& c) {
     std::memcpy(c.mat, s.material.data(), sizeof(float) * 16);
     c.mat[4][0] = s.material[16];
     Color(s.rs[kRsAmbient], c.amb);
-    const float* vm = s.transforms[kTsView].data();
     for (int i = 0; i < 8; i++)
         if ((fk.types >> (i * 2)) & 3) LightToView(s.lights[size_t(i)], vm, c.lt[i]);
 }
@@ -1130,7 +1186,7 @@ private:
 
     // present
     bool AcquireImage(uint32_t& index);
-    void DrawFrame(Target* t, uint32_t index);
+    void DrawFrame(Target* t, VkImage image, VkImageView view, VkExtent2D extent, bool fill);
     void RenderUi();
     void UploadGammaRamp();
     void UploadSkin();
@@ -1186,6 +1242,95 @@ private:
     bool surface_lost_ = false;  // the driver said the window is gone: the surface is made again too
     uint32_t surface_failures_ = 0;  // presents in a row without a surface, for the log
     uint32_t present_index_ = 0;  // the image the frame's submit signals the present of
+
+    // the headset's eyes (quest flavor): their swapchains' images and views, and the scene the eyes see: colour
+    // targets the size of the presented frame (the game draws its world into one and copies it to the back buffer,
+    // so the presented surface alone has none of its draws; shadow maps and glow buffers are other sizes).
+    // For the log, the scene's draws: an eye's camera put in, fixed function not perspective, the game's vertex
+    // shaders, screen space; and each target's, by its guest address
+    std::vector<VkImage> eye_images_[2];
+    std::vector<VkImageView> eye_views_[2];
+    VkExtent2D eye_extent_{};
+    uint32_t scene_gw_ = 0, scene_gh_ = 0, scene_front_ = 0;
+    uint64_t stereo_draws_[4] = {};
+    uint64_t stereo_frames_ = 0;
+    struct TargetDraws {
+        uint32_t gw, gh;
+        uint64_t n[4];
+    };
+    std::map<uint32_t, TargetDraws> target_draws_;
+    bool projection_logged_ = false;
+    uint64_t hud_draws_ = 0;
+    // the game camera's projection: the one most perspective draws of the last eye frame used. Draws with it take
+    // the eye, whatever their target (the scene, the glow and light shaft buffers composited over it); the HUD's
+    // own perspective and the shadow maps' lights have others, and stay as the game draws them
+    struct ProjCount {
+        float p[16];
+        uint32_t n;
+    };
+    ProjCount proj_seen_[6] = {};
+    uint32_t proj_seen_n_ = 0;
+    float camera_proj_[16] = {};
+    bool camera_known_ = false;
+    static bool SameProj(const float* a, const float* b) {
+        for (int i : {0, 5, 8, 9, 10, 11, 14})
+            if (std::fabs(a[i] - b[i]) > 1e-4f * std::max(1.0f, std::fabs(a[i]))) return false;
+        return true;
+    }
+    void SeeProj(const float* p) {
+        for (uint32_t i = 0; i < proj_seen_n_; i++)
+            if (SameProj(proj_seen_[i].p, p)) {
+                proj_seen_[i].n++;
+                return;
+            }
+        if (proj_seen_n_ < 6) {
+            std::memcpy(proj_seen_[proj_seen_n_].p, p, sizeof(float) * 16);
+            proj_seen_[proj_seen_n_++].n = 1;
+        }
+    }
+    // each eye frame's end: its most used projection is the camera's for the next
+    void LatchCamera() {
+        uint32_t best = 0, at = 0;
+        for (uint32_t i = 0; i < proj_seen_n_; i++)
+            if (proj_seen_[i].n > best) best = proj_seen_[i].n, at = i;
+        if (best) {
+            std::memcpy(camera_proj_, proj_seen_[at].p, sizeof(camera_proj_));
+            camera_known_ = true;
+        }
+        proj_seen_n_ = 0;
+    }
+    bool IsCamera(const float* p) const { return camera_known_ ? SameProj(camera_proj_, p) : false; }
+    bool IsScene(const Target* t) const {
+        return t && !t->depth && scene_gw_ && t->gw == scene_gw_ && t->gh == scene_gh_;
+    }
+    void CountDraw(const Target* t, int kind) {
+        if (IsScene(t)) stereo_draws_[kind]++;
+        if (!t || target_draws_.size() > 64) return;
+        TargetDraws& d = target_draws_.try_emplace(t->data, TargetDraws{t->gw, t->gh, {}}).first->second;
+        d.n[kind]++;
+    }
+    // every few seconds in stereo, how the scene's draws were seen: what decides the next step of the stereo
+    void LogStereo() {
+        if (++stereo_frames_ % 300) return;
+        LOGR("xr: last 300 eye frames, scene %ux%u (front %08X) draws: %llu eye camera, %llu fixed not perspective, "
+             "%llu vertex shaders, %llu screen space",
+             scene_gw_, scene_gh_, scene_front_, (unsigned long long)stereo_draws_[0],
+             (unsigned long long)stereo_draws_[1], (unsigned long long)stereo_draws_[2],
+             (unsigned long long)stereo_draws_[3]);
+        for (const auto& [data, d] : target_draws_)
+            LOGR("xr:   target %08X %ux%u: %llu perspective, %llu other fixed, %llu vertex shaders, %llu screen space",
+                 data, d.gw, d.gh, (unsigned long long)d.n[0], (unsigned long long)d.n[1],
+                 (unsigned long long)d.n[2], (unsigned long long)d.n[3]);
+        for (uint32_t i = 0; i < proj_seen_n_; i++) {
+            const float* p = proj_seen_[i].p;
+            LOGR("xr:   projection %s%u draws: x %g y %g z %g %g shift %g %g", SameProj(p, camera_proj_) ? "(camera) " : "",
+                 proj_seen_[i].n, p[0], p[5], p[10], p[14], p[8], p[9]);
+        }
+        LOGR("xr:   %llu HUD draws onto the panel ahead", (unsigned long long)hud_draws_);
+        hud_draws_ = 0;
+        std::fill(std::begin(stereo_draws_), std::end(stereo_draws_), 0);
+        target_draws_.clear();
+    }
 
     VkDescriptorSetLayout set_layout_ = VK_NULL_HANDLE;
     VkPipelineLayout layout_ = VK_NULL_HANDLE;
@@ -1583,7 +1728,22 @@ bool VulkanBackend::CreateXrScreen() {
         swap_images_.push_back(im);
         swap_views_.push_back(v);
     }
-    LOGI("vulkan: headset screen %ux%u, %zu images", swap_extent_.width, swap_extent_.height, swap_images_.size());
+    // the eyes' images: the scene goes into them whole, the same format as the screen's
+    eye_extent_ = xr::EyeExtent();
+    for (int e = 0; e < 2; e++)
+        for (uint32_t i = 0; i < xr::EyeImageCount(e); i++) {
+            VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+            vi.image = xr::EyeImage(e, i);
+            vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+            vi.format = swap_fmt_;
+            vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            VkImageView v = VK_NULL_HANDLE;
+            VK_CHECK(vkCreateImageView(dev_, &vi, nullptr, &v));
+            eye_images_[e].push_back(vi.image);
+            eye_views_[e].push_back(v);
+        }
+    LOGR("vulkan: headset screen %ux%u, %zu images; eyes %ux%u", swap_extent_.width, swap_extent_.height,
+         swap_images_.size(), eye_extent_.width, eye_extent_.height);
     return !swap_images_.empty();
 }
 
@@ -2915,8 +3075,98 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     FillCombinerConstants(s, c);
     FillTextureConstants(s, stages, c);
     if (sh.fixed_transform) {
-        FillTransformConstants(s, size, c);
-        FillLightConstants(s, sh.fk, c);
+        const float* view = s.transforms[kTsView].data();
+        const float* proj = s.transforms[kTsProjection].data();
+        // the headset's eye in place of the game camera, for the scene's perspective draws (IsScene); shadow maps
+        // and other targets keep the game's own cameras
+        float eye[16], eye_view[16], eye_proj[16];
+        bool stereo = xr::StereoFrame();
+        bool perspective = stereo && xr::EyeCamera(proj, eye, eye_proj);
+        if (stereo && !projection_logged_ && IsScene(draw_rt_)) {
+            // once: the game's projection, which says its conventions (hand, near, far)
+            projection_logged_ = true;
+            LOGR("xr: a scene projection: %g %g %g %g / %g %g %g %g / %g %g %g %g / %g %g %g %g", proj[0], proj[1],
+                 proj[2], proj[3], proj[4], proj[5], proj[6], proj[7], proj[8], proj[9], proj[10], proj[11], proj[12],
+                 proj[13], proj[14], proj[15]);
+        }
+        if (perspective && IsScene(draw_rt_)) {
+            MatMul(view, eye, eye_view);
+            view = eye_view;
+            proj = eye_proj;
+        }
+        if (stereo) CountDraw(draw_rt_, perspective ? 0 : 1);  // not perspective: the HUD's ortho, kept
+        FillTransformConstants(s, size, view, proj, c);
+        FillLightConstants(s, sh.fk, view, c);
+    } else if (sh.prog && xr::kEnabled) {
+        // the game's vertex shaders: clip' = clip * C, C = V^-1 P^-1 E P' V, from the game's projection P (which
+        // it still sets for its own use) to the eye's P' moved by E, inside the viewport's V
+        static constexpr float kIdentity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        const float* proj = s.transforms[kTsProjection].data();
+        float eye[16], eye_proj[16], pinv[16], vpm_inv[16], t0[16], t1[16], corr[16];
+        bool done = false;
+        bool persp = xr::StereoFrame() && xr::EyeCamera(proj, eye, eye_proj);
+        if (persp && IsScene(draw_rt_)) SeeProj(proj);
+        bool camera = camera_known_ ? IsCamera(proj) : IsScene(draw_rt_);
+        // the HUD's panel (ext.x > 0 in the shader, or a whole draw's wvp): at infinity straight ahead, kHudTan
+        // wide each side, the same place for both eyes, where an eye's image whole would spread the HUD to the
+        // edges of sight and off centre. For the scene's draws that read no render target: the full screen
+        // composites of the glow buffers do, and must cover the eye
+        float l, r, u, dn, hud[16];
+        bool hud_ok = xr::StereoFrame() && IsScene(draw_rt_) &&
+                      std::none_of(std::begin(stages.rt), std::end(stages.rt), [](bool b) { return b; }) &&
+                      xr::EyeTangents(l, r, u, dn);
+        if (hud_ok) {
+            constexpr float kHudTan = 0.45f;  // about 48 degrees across
+            float hx = kHudTan, hy = kHudTan * 0.75f;  // the game's 4:3
+            const float m[16] = {2 * hx / (r - l), 0, 0, 0, 0, 2 * hy / (u - dn), 0, 0, 0, 0, 1, 0,
+                                 -(r + l) / (r - l), -(u + dn) / (u - dn), 0, 1};
+            std::memcpy(hud, m, sizeof(hud));
+        }
+        if (persp && camera && Invert4(proj, pinv)) {
+            const auto& v = s.viewport;
+            float sx = float(v.w) / size.w, sy = float(v.h) / size.h;
+            float ox = (2.0f * v.x + v.w) / size.w - 1, oy = 1 - (2.0f * v.y + v.h) / size.h;
+            float dz = v.max_z - v.min_z;
+            float vpm[16] = {sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, dz != 0 ? dz : 1, 0, ox, oy, v.min_z, 1};
+            if (Invert4(vpm, vpm_inv)) {
+                MatMul(vpm_inv, pinv, t0);
+                MatMul(t0, eye, t1);
+                MatMul(t1, eye_proj, t0);
+                MatMul(t0, vpm, corr);
+                Transpose(corr, c.wvp);
+                done = true;
+                // depth tested: what the game put in screen space itself (w 1: fire, sprites) still has its true
+                // depth, which the game's projection undoes to a place in the world. Not: w 1 is the HUD (onto
+                // its panel) or a full screen pass (left alone)
+                if (s.rs[kRsZEnable]) {
+                    c.ext[0] = -1;
+                } else if (hud_ok) {
+                    c.ext[0] = hud[0];
+                    c.ext[1] = hud[5];
+                    c.ext[2] = hud[12];
+                    c.ext[3] = hud[13];
+                }
+            }
+        }
+        // not the camera's: the HUD's own projection (its 3D items) or screen space, all onto the panel
+        if (!done && hud_ok) {
+            Transpose(hud, c.wvp);
+            c.ext[0] = -1;
+            done = true;
+            hud_draws_++;
+        }
+        if (!done) std::memcpy(c.wvp, kIdentity, sizeof(kIdentity));
+        if (xr::StereoFrame()) {
+            if (!projection_logged_ && IsScene(draw_rt_)) {
+                projection_logged_ = true;
+                LOGR("xr: a scene projection: %g %g %g %g / %g %g %g %g / %g %g %g %g / %g %g %g %g", proj[0],
+                     proj[1], proj[2], proj[3], proj[4], proj[5], proj[6], proj[7], proj[8], proj[9], proj[10],
+                     proj[11], proj[12], proj[13], proj[14], proj[15]);
+            }
+            CountDraw(draw_rt_, done ? 0 : 2);  // eye put in, or the game's shaders as they are
+        }
+    } else if (xr::StereoFrame()) {
+        CountDraw(draw_rt_, 3);  // drawn in screen space
     }
     Alloc vc = Constants(s.vsc.data(), sizeof(s.vsc));
     Alloc dc = Constants(&c, sizeof(c));
@@ -3194,7 +3444,9 @@ bool VulkanBackend::AcquireImage(uint32_t& index) {
     return false;
 }
 
-void VulkanBackend::DrawFrame(Target* t, uint32_t index) {
+// into a swap chain's image (or the headset's screen), letterboxed with the menus over it; fill: an eye's image,
+// the frame stretched over it all (the eye's projection drew it for that shape) and no menus
+void VulkanBackend::DrawFrame(Target* t, VkImage image, VkImageView view, VkExtent2D extent, bool fill) {
     EndRender();
     VkCommandBuffer cb = Cb();
     VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
@@ -3202,14 +3454,15 @@ void VulkanBackend::DrawFrame(Target* t, uint32_t index) {
     b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     b.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    b.image = swap_images_[index];
+    b.image = image;
     b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
                          0, 0, nullptr, 0, nullptr, 1, &b);
     // the frame letterboxed to the game's aspect over black
     float aspect = game::Aspect();
-    float w = float(swap_extent_.width), h = float(swap_extent_.height);
+    float w = float(extent.width), h = float(extent.height);
     float vw = std::min(w, h * aspect), vh = vw / aspect;
+    if (fill) vw = w, vh = h;
     uint32_t filter = std::min(game::Opt().screen_filter, 8u);
     uint32_t crt = filter <= 2 ? filter : 0;
     bool fxaa = game::Opt().anti_aliasing == 1, ssaa = game::Opt().anti_aliasing == 2;
@@ -3253,13 +3506,13 @@ void VulkanBackend::DrawFrame(Target* t, uint32_t index) {
         set = Set(views, samplers);
     }
     VkRenderingAttachmentInfoKHR ca{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO_KHR};
-    ca.imageView = swap_views_[index];
+    ca.imageView = view;
     ca.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     ca.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
     ca.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     ca.clearValue.color = {{0, 0, 0, 1}};
     VkRenderingInfoKHR ri{VK_STRUCTURE_TYPE_RENDERING_INFO_KHR};
-    ri.renderArea = {{0, 0}, swap_extent_};
+    ri.renderArea = {{0, 0}, extent};
     ri.layerCount = 1;
     ri.colorAttachmentCount = 1;
     ri.pColorAttachments = &ca;
@@ -3268,8 +3521,7 @@ void VulkanBackend::DrawFrame(Target* t, uint32_t index) {
     } else {
         VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
         bi.renderPass = Pass(swap_fmt_, VK_FORMAT_UNDEFINED, true);
-        bi.framebuffer = Framebuffer(swap_fmt_, VK_FORMAT_UNDEFINED, swap_views_[index], VK_NULL_HANDLE,
-                                     swap_extent_.width, swap_extent_.height);
+        bi.framebuffer = Framebuffer(swap_fmt_, VK_FORMAT_UNDEFINED, view, VK_NULL_HANDLE, extent.width, extent.height);
         bi.renderArea = ri.renderArea;
         bi.clearValueCount = 1;
         bi.pClearValues = &ca.clearValue;
@@ -3282,7 +3534,7 @@ void VulkanBackend::DrawFrame(Target* t, uint32_t index) {
         SetScissor(0, 0, int32_t(w), int32_t(h));
         vkCmdDraw(cb, 3, 1, 0, 0);
     }
-    RenderUi();
+    if (!fill) RenderUi();
     if (dynamic_)
         end_rendering_(cb);
     else
@@ -3400,11 +3652,27 @@ void VulkanBackend::Present(const Surface& front) {
     if (t && LatchCpuWrite(*t)) UploadTarget(*t, front);
     if (ramp_dirty_) UploadGammaRamp();
     if (!skin_tried_) UploadSkin();
+    // the scene's size: the presented frame's, in guest pixels (IsScene)
+    if (t) {
+        scene_gw_ = t->gw;
+        scene_gh_ = t->gh;
+        scene_front_ = t->data;
+    }
     uint32_t index = 0;
-    bool shown = xr::kEnabled ? xr::BeginFrame(index) : AcquireImage(index);
-    if (shown) {
+    bool shown = false;
+    if (xr::kEnabled) {
+        // the headset: the frame into an eye's image while in play, else the screen's
+        xr::Frame f = xr::BeginFrame();
+        shown = f.kind != xr::Frame::kNone;
+        if (f.kind == xr::Frame::kEye && f.image < eye_views_[f.eye].size())
+            DrawFrame(t, eye_images_[f.eye][f.image], eye_views_[f.eye][f.image], eye_extent_, true);
+        else if (f.kind == xr::Frame::kScreen && f.image < swap_views_.size())
+            DrawFrame(t, swap_images_[f.image], swap_views_[f.image], swap_extent_, false);
+        if (f.kind == xr::Frame::kEye) LogStereo();
+        LatchCamera();
+    } else if ((shown = AcquireImage(index))) {
         present_index_ = index;
-        DrawFrame(t, index);
+        DrawFrame(t, swap_images_[index], swap_views_[index], swap_extent_, false);
     }
     // the headset's frame waits on no semaphore: OpenXR takes the image back once the submit is on the queue
     Submit(false, shown && !xr::kEnabled);

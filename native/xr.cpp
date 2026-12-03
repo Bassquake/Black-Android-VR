@@ -19,6 +19,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -28,6 +29,7 @@
 
 #include "core/input.h"
 #include "core/log.h"
+#include "host.h"
 
 namespace xr {
 
@@ -40,13 +42,28 @@ XrSpace g_local = XR_NULL_HANDLE;
 XrSwapchain g_screen = XR_NULL_HANDLE;
 VkFormat g_view_format = VK_FORMAT_R8G8B8A8_UNORM;
 std::vector<XrSwapchainImageVulkan2KHR> g_images;
+// each eye's swapchain, at the size the headset recommends
+XrSwapchain g_eye_chain[2] = {};
+std::vector<XrSwapchainImageVulkan2KHR> g_eye_images[2];
+VkExtent2D g_eye_extent{1440, 1584};  // Quest 2's, until the runtime says
 
 XrSessionState g_state = XR_SESSION_STATE_UNKNOWN;
 bool g_running = false;  // between xrBeginSession and xrEndSession
 bool g_begun = false;    // xrBeginFrame called, xrEndFrame owed
-bool g_acquired = false;  // a swapchain image is held this frame
+XrSwapchain g_acquired = XR_NULL_HANDLE;  // the swapchain an image is held from this frame
+Frame g_frame;            // what this frame draws into
 bool g_drawn = false;     // the screen's image holds a frame: until then no layer is shown
 XrTime g_display_time = 0;
+XrDuration g_period = 13'888'889;  // 72 Hz, until the runtime says
+
+// stereo: the frame being drawn draws g_eye from g_draw (pose and field of view); each eye's image was last drawn
+// from g_shown, which the compositor is told so it moves the picture to where the head is now
+bool g_stereo = false;
+int g_eye = 1;
+XrView g_draw{XR_TYPE_VIEW};
+XrView g_shown[2] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
+bool g_eye_ready[2] = {};
+std::atomic<bool> g_in_play{false};  // as the last frame found it, for the game thread
 
 // the screen: metres wide, its centre this far ahead of where the head was at the start (or the last recentre),
 // and a little below the eyes, as a cinema screen is seen
@@ -250,14 +267,140 @@ bool CreateScreen() {
                "xrEnumerateSwapchainImages"))
         return false;
     LOGI("xr: screen %ux%u, %u images", kScreenWidth, kScreenHeight, n);
+
+    // the eyes: as the screen's, at the size the headset recommends for its stereo view
+    XrViewConfigurationView vc[2] = {{XR_TYPE_VIEW_CONFIGURATION_VIEW}, {XR_TYPE_VIEW_CONFIGURATION_VIEW}};
+    uint32_t views = 0;
+    if (!Check(xrEnumerateViewConfigurationViews(g_instance, g_system, XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, 2,
+                                                 &views, vc),
+               "xrEnumerateViewConfigurationViews") ||
+        views != 2)
+        return false;
+    g_eye_extent = {vc[0].recommendedImageRectWidth, vc[0].recommendedImageRectHeight};
+    ci.width = g_eye_extent.width;
+    ci.height = g_eye_extent.height;
+    for (int e = 0; e < 2; e++) {
+        if (!Check(xrCreateSwapchain(g_session, &ci, &g_eye_chain[e]), "xrCreateSwapchain (eye)")) return false;
+        xrEnumerateSwapchainImages(g_eye_chain[e], 0, &n, nullptr);
+        g_eye_images[e].assign(n, {XR_TYPE_SWAPCHAIN_IMAGE_VULKAN2_KHR});
+        if (!Check(xrEnumerateSwapchainImages(g_eye_chain[e], n, &n,
+                                              reinterpret_cast<XrSwapchainImageBaseHeader*>(g_eye_images[e].data())),
+                   "xrEnumerateSwapchainImages (eye)"))
+            return false;
+    }
+    LOGR("xr: eyes %ux%u, %u images each", g_eye_extent.width, g_eye_extent.height, n);
     return true;
 }
+
+// a quaternion's rotation as a 3x3 matrix, column vectors: r[row][col]
+void Rotation(const XrQuaternionf& q, float r[3][3]) {
+    float x = q.x, y = q.y, z = q.z, w = q.w;
+    r[0][0] = 1 - 2 * (y * y + z * z), r[0][1] = 2 * (x * y - z * w), r[0][2] = 2 * (x * z + y * w);
+    r[1][0] = 2 * (x * y + z * w), r[1][1] = 1 - 2 * (x * x + z * z), r[1][2] = 2 * (y * z - x * w);
+    r[2][0] = 2 * (x * z - y * w), r[2][1] = 2 * (y * z + x * w), r[2][2] = 1 - 2 * (x * x + y * y);
+}
+
+// The camera's change for an eye, as a Direct3D row-vector matrix that follows the game's view (view' = view * m).
+// The game camera stands at the tracking space's origin facing its -z (where the head faced at the last recentre),
+// so the eye's pose in that space is its pose from the camera: a point in the camera's space goes into tracking
+// space, then into the eye's. OpenXR's spaces have -z ahead, a left-handed camera (Direct3D's usual) +z: s flips z
+// for that one.
+void EyeMatrix(const XrPosef& eye, bool left_handed, float m[16]) {
+    float r[3][3];
+    Rotation(eye.orientation, r);
+    const float s[3] = {1, 1, left_handed ? -1.0f : 1.0f};
+    const float p[3] = {eye.position.x, eye.position.y, eye.position.z};
+    // eye = s * r^T * (s * cam - p): m[row][col] = s[col] * r[row][col] * s[row], the last row -s * r^T * p
+    for (int row = 0; row < 3; row++) {
+        for (int col = 0; col < 3; col++) m[row * 4 + col] = s[col] * r[row][col] * s[row];
+        m[row * 4 + 3] = 0;
+    }
+    for (int col = 0; col < 3; col++) {
+        float d = r[0][col] * p[0] + r[1][col] * p[1] + r[2][col] * p[2];
+        m[12 + col] = -s[col] * d;
+    }
+    m[15] = 1;
+}
+
+// whether the next frame draws an eye, which, and from where: the eyes take turns, each posed for when its
+// frame will be shown
+void PrepareNext() {
+    bool play = g_running && host::Foreground() && touch::LookActive() && g_eye_chain[0] && g_eye_chain[1];
+    g_in_play = play;
+    if (!play || !g_display_time) {
+        if (g_stereo) LOGR("xr: the screen");
+        g_stereo = false;
+        g_eye_ready[0] = g_eye_ready[1] = false;
+        return;
+    }
+    XrViewLocateInfo li{XR_TYPE_VIEW_LOCATE_INFO};
+    li.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+    li.displayTime = g_display_time + g_period;
+    li.space = g_local;
+    XrViewState vs{XR_TYPE_VIEW_STATE};
+    XrView v[2] = {{XR_TYPE_VIEW}, {XR_TYPE_VIEW}};
+    uint32_t n = 0;
+    if (!XR_SUCCEEDED(xrLocateViews(g_session, &li, &vs, 2, &n, v)) || n != 2 ||
+        !(vs.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT)) {
+        g_stereo = false;
+        return;
+    }
+    if (!g_stereo) LOGR("xr: stereo");
+    g_stereo = true;
+    g_eye ^= 1;
+    g_draw = v[g_eye];
+}
+
+}  // namespace
+
+bool InPlay() { return g_in_play; }
+
+bool StereoFrame() { return g_stereo && g_frame.kind == Frame::kEye; }
+
+bool EyeTangents(float& l, float& r, float& u, float& d) {
+    if (!StereoFrame()) return false;
+    l = std::tan(g_draw.fov.angleLeft);
+    r = std::tan(g_draw.fov.angleRight);
+    u = std::tan(g_draw.fov.angleUp);
+    d = std::tan(g_draw.fov.angleDown);
+    return r > l && u > d;
+}
+
+bool EyeCamera(const float* p, float eye[16], float proj[16]) {
+    // a perspective projection, either hand: w is z (left) or -z (right)
+    float hand = p[11];
+    if (std::fabs(std::fabs(hand) - 1) > 1e-3f || std::fabs(p[15]) > 1e-3f || std::fabs(p[3]) > 1e-3f ||
+        std::fabs(p[7]) > 1e-3f)
+        return false;
+    bool left = hand > 0;
+    // the game's near and far: left f / (f - n) and -n f / (f - n), right f / (n - f) and n f / (n - f)
+    float a = p[10], b = p[14];
+    float n = left ? -b / a : b / a;
+    float d = left ? 1 - a : 1 + a;
+    float f = std::fabs(d) > 1e-6f ? b / d : 1e6f;  // an infinite far plane: far enough
+    if (!(n > 0) || !(f > n)) return false;
+    EyeMatrix(g_draw.pose, left, eye);
+    float l = std::tan(g_draw.fov.angleLeft), r = std::tan(g_draw.fov.angleRight);
+    float u = std::tan(g_draw.fov.angleUp), dn = std::tan(g_draw.fov.angleDown);
+    std::memset(proj, 0, 16 * sizeof(float));
+    proj[0] = 2 / (r - l);
+    proj[5] = 2 / (u - dn);
+    // the off-centre terms take w's sign: x' = x * 2 / (r - l) - w * (r + l) / (r - l)
+    proj[8] = hand * -(r + l) / (r - l);
+    proj[9] = hand * -(u + dn) / (u - dn);
+    proj[10] = left ? f / (f - n) : f / (n - f);
+    proj[11] = hand;
+    proj[14] = left ? -n * f / (f - n) : n * f / (n - f);
+    return true;
+}
+
+namespace {
 
 void OnStateChanged(XrSessionState s) {
     static const char* names[] = {"unknown", "idle", "ready", "synchronized", "visible", "focused", "stopping",
                                   "loss pending", "exiting"};
     g_state = s;
-    LOGI("xr: session %s", uint32_t(s) < std::size(names) ? names[s] : "?");
+    LOGR("xr: session %s", uint32_t(s) < std::size(names) ? names[s] : "?");
     switch (s) {
         case XR_SESSION_STATE_READY: {
             XrSessionBeginInfo bi{XR_TYPE_SESSION_BEGIN_INFO};
@@ -446,42 +589,86 @@ VkFormat ScreenFormat() { return g_view_format; }
 uint32_t ScreenImageCount() { return uint32_t(g_images.size()); }
 VkImage ScreenImage(uint32_t i) { return i < g_images.size() ? g_images[i].image : VK_NULL_HANDLE; }
 
-bool BeginFrame(uint32_t& image) {
-    g_begun = g_acquired = false;
-    if (!g_session) return false;
+VkExtent2D EyeExtent() { return g_eye_extent; }
+uint32_t EyeImageCount(int eye) { return uint32_t(g_eye_images[eye & 1].size()); }
+VkImage EyeImage(int eye, uint32_t i) {
+    const auto& im = g_eye_images[eye & 1];
+    return i < im.size() ? im[i].image : VK_NULL_HANDLE;
+}
+
+void RenderSize(uint32_t& w, uint32_t& h) {
+    w = g_eye_extent.width;
+    h = g_eye_extent.height;
+}
+
+Frame BeginFrame() {
+    g_begun = false;
+    g_acquired = XR_NULL_HANDLE;
+    g_frame = {};
+    if (!g_session) return g_frame;
     PollEvents();
     if (!g_running) {
         // no frames are wanted until the session is ready again: the game runs on, a little slower
         usleep(10'000);
-        return false;
+        return g_frame;
     }
     XrFrameState fs{XR_TYPE_FRAME_STATE};
-    if (!Check(xrWaitFrame(g_session, nullptr, &fs), "xrWaitFrame")) return false;
-    if (!Check(xrBeginFrame(g_session, nullptr), "xrBeginFrame")) return false;
+    if (!Check(xrWaitFrame(g_session, nullptr, &fs), "xrWaitFrame")) return g_frame;
+    if (!Check(xrBeginFrame(g_session, nullptr), "xrBeginFrame")) return g_frame;
     g_begun = true;
     g_display_time = fs.predictedDisplayTime;
+    if (fs.predictedDisplayPeriod > 0) g_period = fs.predictedDisplayPeriod;
     SyncInput();
     ApplyRumble();
-    if (!fs.shouldRender) return false;
-    if (!Check(xrAcquireSwapchainImage(g_screen, nullptr, &image), "xrAcquireSwapchainImage")) return false;
+    if (!fs.shouldRender) return g_frame;
+    // the frame was drawn as PrepareNext said: an eye, or the screen
+    XrSwapchain chain = g_stereo ? g_eye_chain[g_eye] : g_screen;
+    uint32_t image = 0;
+    if (!Check(xrAcquireSwapchainImage(chain, nullptr, &image), "xrAcquireSwapchainImage")) return g_frame;
     XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
     wi.timeout = 500'000'000;  // 0.5 s, as the window's acquire
-    if (!Check(xrWaitSwapchainImage(g_screen, &wi), "xrWaitSwapchainImage")) {
-        xrReleaseSwapchainImage(g_screen, nullptr);
-        return false;
+    if (!Check(xrWaitSwapchainImage(chain, &wi), "xrWaitSwapchainImage")) {
+        xrReleaseSwapchainImage(chain, nullptr);
+        return g_frame;
     }
-    g_acquired = true;
-    return true;
+    g_acquired = chain;
+    g_frame.kind = g_stereo ? Frame::kEye : Frame::kScreen;
+    g_frame.eye = g_eye;
+    g_frame.image = image;
+    return g_frame;
 }
 
 void EndFrame() {
-    if (!g_begun) return;
+    if (!g_begun) {
+        PrepareNext();
+        return;
+    }
     g_begun = false;
     if (g_acquired) {
-        xrReleaseSwapchainImage(g_screen, nullptr);
-        g_acquired = false;
-        g_drawn = true;
+        xrReleaseSwapchainImage(g_acquired, nullptr);
+        g_acquired = XR_NULL_HANDLE;
+        if (g_frame.kind == Frame::kEye) {
+            g_shown[g_frame.eye] = g_draw;
+            g_eye_ready[g_frame.eye] = true;
+        } else {
+            g_drawn = true;
+        }
     }
+    // in play both eyes, each from the pose it was drawn with, once each has been drawn
+    XrCompositionLayerProjectionView pv[2] = {{XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW},
+                                              {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW}};
+    for (int e = 0; e < 2; e++) {
+        pv[e].pose = g_shown[e].pose;
+        pv[e].fov = g_shown[e].fov;
+        pv[e].subImage.swapchain = g_eye_chain[e];
+        pv[e].subImage.imageRect = {{0, 0}, {int32_t(g_eye_extent.width), int32_t(g_eye_extent.height)}};
+    }
+    XrCompositionLayerProjection proj{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+    proj.space = g_local;
+    proj.viewCount = 2;
+    proj.views = pv;
+    bool eyes = g_stereo && g_eye_ready[0] && g_eye_ready[1];
+
     XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
     quad.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
     quad.space = g_local;
@@ -491,13 +678,20 @@ void EndFrame() {
     quad.pose.orientation.w = 1;
     quad.pose.position = {0, -kScreenDrop, -kScreenDistance};
     quad.size = {kScreenMetres, kScreenMetres * float(kScreenHeight) / float(kScreenWidth)};
-    const XrCompositionLayerBaseHeader* layers[] = {reinterpret_cast<XrCompositionLayerBaseHeader*>(&quad)};
+    const XrCompositionLayerBaseHeader* layers[1];
     XrFrameEndInfo ei{XR_TYPE_FRAME_END_INFO};
     ei.displayTime = g_display_time;
     ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-    ei.layerCount = g_drawn ? 1 : 0;
     ei.layers = layers;
+    if (eyes) {
+        layers[0] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&proj);
+        ei.layerCount = 1;
+    } else if (!g_stereo && g_drawn) {
+        layers[0] = reinterpret_cast<XrCompositionLayerBaseHeader*>(&quad);
+        ei.layerCount = 1;
+    }
     Check(xrEndFrame(g_session, &ei), "xrEndFrame");
+    PrepareNext();
 }
 
 void Merge(int port, input::Pad& p) {
@@ -513,6 +707,8 @@ void Merge(int port, input::Pad& p) {
     further(p.ly, x.ly);
     further(p.rx, x.rx);
     further(p.ry, x.ry);
+    // in play the head looks up and down, not the stick: a pitched camera under a level head tilts the world
+    if (g_in_play) p.ry = 0;
 }
 
 void Rumble(int port, uint16_t left, uint16_t right) {
@@ -534,8 +730,16 @@ bool StartSession(VkInstance, VkPhysicalDevice, VkDevice, uint32_t) { return fal
 VkFormat ScreenFormat() { return VK_FORMAT_UNDEFINED; }
 uint32_t ScreenImageCount() { return 0; }
 VkImage ScreenImage(uint32_t) { return VK_NULL_HANDLE; }
-bool BeginFrame(uint32_t&) { return false; }
+VkExtent2D EyeExtent() { return {}; }
+uint32_t EyeImageCount(int) { return 0; }
+VkImage EyeImage(int, uint32_t) { return VK_NULL_HANDLE; }
+void RenderSize(uint32_t& w, uint32_t& h) { w = h = 0; }
+Frame BeginFrame() { return {}; }
 void EndFrame() {}
+bool StereoFrame() { return false; }
+bool EyeCamera(const float*, float*, float*) { return false; }
+bool EyeTangents(float&, float&, float&, float&) { return false; }
+bool InPlay() { return false; }
 void Merge(int, input::Pad&) {}
 void Rumble(int, uint16_t, uint16_t) {}
 }  // namespace xr

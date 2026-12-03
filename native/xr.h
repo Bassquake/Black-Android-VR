@@ -18,9 +18,12 @@ constexpr bool kEnabled = true;
 constexpr bool kEnabled = false;
 #endif
 
-// the screen's pixels, which the settings take for the display's: the frame is drawn into it as into a window
+// the screen's pixels: menus, pauses and films are drawn into it as into a window, a screen standing in the room
 constexpr uint32_t kScreenWidth = 1920;
 constexpr uint32_t kScreenHeight = 1080;
+
+// what the game renders for: an eye's image as the headset recommends it (Quest 2's until the session says)
+void RenderSize(uint32_t& w, uint32_t& h);
 
 // vulkan thread, in this order as the backend starts: OpenXR's instance and system first, then Vulkan's through it
 bool CreateInstance(const VkInstanceCreateInfo& ci, VkInstance& out);
@@ -29,16 +32,40 @@ bool CreateDevice(VkPhysicalDevice pd, const VkDeviceCreateInfo& ci, VkDevice& o
 // the session, the controllers' actions and the screen's swapchain, on the queue family the device was made with
 bool StartSession(VkInstance instance, VkPhysicalDevice pd, VkDevice dev, uint32_t queue_family);
 
-// the screen's swapchain: its images are viewed with ScreenFormat, its colours written as they are shown
+// the swapchains, all viewed with ScreenFormat, their colours written as they are shown: the screen's, and in play
+// each eye's (eye 0 left, 1 right)
 VkFormat ScreenFormat();
 uint32_t ScreenImageCount();
 VkImage ScreenImage(uint32_t i);
+VkExtent2D EyeExtent();
+uint32_t EyeImageCount(int eye);
+VkImage EyeImage(int eye, uint32_t i);
 
-// vulkan thread, each present. BeginFrame: true with an image to draw the frame into; false when the headset takes
-// no picture now (no session running, or not visible). EndFrame follows either way, once the frame's commands are
-// submitted to the queue
-bool BeginFrame(uint32_t& image);
+// Stereo while in play, alternate eyes: each frame of the game draws one eye, the next frame the other, with that
+// eye's pose and field of view put in place of the game camera's. The compositor shows both, each moved from the
+// pose it was drawn with to where the head is.
+//
+// vulkan thread, each present. BeginFrame: what to draw the finished frame into; its kind
+// is kNone when the headset takes no picture now (no session running, not visible). EndFrame follows either way,
+// once the frame's commands are on the queue, and readies the next frame's eye
+struct Frame {
+    enum Kind { kNone, kScreen, kEye } kind = kNone;
+    int eye = 0;         // kEye: which
+    uint32_t image = 0;  // in the screen's or that eye's swapchain
+};
+Frame BeginFrame();
 void EndFrame();
+
+// vulkan thread, while the frame's draws run: true while this frame draws an eye. EyeCamera: for a draw with the
+// game's perspective projection (Direct3D row vectors, clip = p * world * view * projection), the eye's change to
+// the camera (view' = view * eye) and its projection with the game's near and far; false for any other projection
+bool StereoFrame();
+bool EyeCamera(const float* projection, float eye[16], float eye_projection[16]);
+// the eye's field of view as tangents (left and down negative), for what is shown at infinity ahead: the HUD
+bool EyeTangents(float& left, float& right, float& up, float& down);
+
+// any thread: in play, where the game is seen in stereo; the menu, pause and films are on the screen
+bool InPlay();
 
 // game thread: the Touch controllers onto port 0's pad, and its rumble onto their haptics
 void Merge(int port, input::Pad& p);

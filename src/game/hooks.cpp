@@ -12,6 +12,7 @@
 #include "xdk/d3d8.h"
 #include "xdk/hle.h"
 #include "xdk/layout.h"
+#include "xr.h"
 
 using namespace kernel;
 using namespace layout;
@@ -190,6 +191,7 @@ static float Widen(uint32_t degrees) {
 }
 
 static float g_gun = 1.0f;  // the gun's picture over the view's
+constexpr uint32_t kHeadsetCullFov = 120;  // degrees across, the game's view while the headset's eyes draw
 
 // The view of play, 70 over the zoom: the setting from the hip, the game's own once the aim is in.
 // ecx the weapon, xmm0 its zoom. Scripted cameras write theirs after this
@@ -198,8 +200,11 @@ void FieldOfView(X86Context& ctx, uint8_t*) {
     float aim = data ? G<float>(data + kDataAimZoom) : 1;
     float zoom = ctx.xmm[0].f[0];
     float hip = aim > 1 ? std::clamp((aim - zoom) / (aim - 1), 0.0f, 1.0f) : 1.0f;
-    float view = 1 + (Widen(game::Opt().fov) - 1) * hip;
-    g_gun = view / (1 + (Widen(game::Opt().viewmodel_fov) - 1) * hip);
+    // in the headset's stereo the eyes' projections replace the game's, whose view then only decides what is culled:
+    // wide enough to hold an eye's (about 100 degrees on Quest), the gun drawn as the eye sees it
+    uint32_t degrees = xr::InPlay() ? kHeadsetCullFov : game::Opt().fov;
+    float view = 1 + (Widen(degrees) - 1) * hip;
+    g_gun = xr::InPlay() ? 1.0f : view / (1 + (Widen(game::Opt().viewmodel_fov) - 1) * hip);
     float& fov = ctx.xmm[1].f[0];
     if (view != 1) fov = std::atan(std::tan(fov * kHalf) * view) / kHalf;
 }
