@@ -67,6 +67,13 @@ bool EyeTangents(float& left, float& right, float& up, float& down);
 // any thread: in play, where the game is seen in stereo; the menu, pause and films are on the screen
 bool InPlay();
 
+// Head aim. Game thread: the head's yaw (left positive) and pitch (down positive) in degrees, as the game's player
+// controller takes them, where the head will be as the frame is seen; false out of play. Render thread, in order
+// with the frame's draws (gpu::RecordHead): the yaw and pitch that frame's game camera was made with, so the eyes
+// are drawn relative to it; on false the eyes take the whole head pose
+bool HeadAim(float& yaw, float& pitch);
+void DrawnHead(bool on, float yaw, float pitch);
+
 // game thread: the Touch controllers onto port 0's pad, and its rumble onto their haptics
 void Merge(int port, input::Pad& p);
 void Rumble(int port, uint16_t left, uint16_t right);

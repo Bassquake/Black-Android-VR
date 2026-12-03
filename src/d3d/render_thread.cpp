@@ -4,8 +4,10 @@
 // and locks wait for that.
 #include <arm_neon.h>
 #include <pthread.h>
+#include <unistd.h>
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
@@ -21,6 +23,7 @@
 #include "gpu/backend.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
+#include "xr.h"
 
 namespace gpu {
 
@@ -36,7 +39,8 @@ constexpr uint32_t kHeaderRing = 1u << 20;  // guest memory for header copies; a
 
 enum class WaitFor : uint8_t { ReadBack, Resource, Fence, Flush, Copy, Frame, Count };
 
-enum class Op : uint8_t { State, Draw, Clear, Copy, Present, Sync, RecordLate, Flush, Gamma, ClearReport, GetReport };
+// Head: the headset's head aim for the draws after it (RecordHead)
+enum class Op : uint8_t { State, Draw, Clear, Copy, Present, Sync, RecordLate, Flush, Gamma, ClearReport, GetReport, Head };
 
 struct Cmd {
     Op op;
@@ -119,6 +123,7 @@ class Threaded final : public Backend {
 public:
     explicit Threaded(std::unique_ptr<Backend> inner) : inner_(std::move(inner)), ranges_(StateRanges()) {
         ring_ = mem::AllocSystem(kHeaderRing, 64);
+        g_threaded = this;
         cur_ = NewBatch();
         std::thread([this] { Run(); }).detach();
     }
@@ -199,6 +204,7 @@ public:
 
     void Present(const Surface& front) override {
         auto t = Clock::now();
+        title_tid_.store(gettid());
         Cmd c{Op::Present};
         c.s1 = front;
         c.s1.header = Header(front.header);
@@ -474,8 +480,29 @@ private:
             case Op::Gamma: inner_->SetGamma(data); break;
             case Op::ClearReport: inner_->ClearReport(); break;
             case Op::GetReport: inner_->GetReport(c.a); break;
+            case Op::Head: xr::DrawnHead(c.a != 0, c.f, std::bit_cast<float>(c.b)); break;
         }
     }
+
+  public:
+    // the head aim the game camera of the draws after this was made with: in order with them when the title's own
+    // thread says so, else as it is (a frame may then be drawn with the next one's)
+    void RecordHead(bool on, float yaw, float pitch) {
+        if (gettid() != title_tid_.load()) {
+            LOG_FIRST(1, "render thread: head aim from another thread than the title's draws");
+            xr::DrawnHead(on, yaw, pitch);
+            return;
+        }
+        Cmd c{Op::Head};
+        c.a = on;
+        c.f = yaw;
+        c.b = std::bit_cast<uint32_t>(pitch);
+        cur_->cmds.push_back(c);
+    }
+    static inline Threaded* g_threaded = nullptr;
+
+  private:
+    std::atomic<pid_t> title_tid_{0};
 
     std::unique_ptr<Backend> inner_;
     std::vector<Range> ranges_;
@@ -519,6 +546,11 @@ private:
 };
 
 }  // namespace
+
+void RecordHead(bool on, float yaw, float pitch) {
+    if (Threaded::g_threaded) Threaded::g_threaded->RecordHead(on, yaw, pitch);
+    else xr::DrawnHead(on, yaw, pitch);
+}
 
 std::unique_ptr<Backend> CreateThreadedBackend(std::unique_ptr<Backend> inner) {
     return std::make_unique<Threaded>(std::move(inner));

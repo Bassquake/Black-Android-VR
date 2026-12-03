@@ -55,6 +55,13 @@ Frame g_frame;            // what this frame draws into
 bool g_drawn = false;     // the screen's image holds a frame: until then no layer is shown
 XrTime g_display_time = 0;
 XrDuration g_period = 13'888'889;  // 72 Hz, until the runtime says
+std::atomic<XrTime> g_latest_time{0};  // g_display_time for the game thread
+
+// head aim: the head's space; on the render thread, the head's yaw and pitch (radians, OpenXR's: yaw left, pitch
+// up) the frame's game camera was made with, so the eyes are drawn relative to it (DrawnHead)
+XrSpace g_head = XR_NULL_HANDLE;
+std::atomic<bool> g_used_on{false};
+std::atomic<float> g_used_yaw{0}, g_used_pitch{0};
 
 // stereo: the frame being drawn draws g_eye from g_draw (pose and field of view); each eye's image was last drawn
 // from g_shown, which the compositor is told so it moves the picture to where the head is now
@@ -293,6 +300,17 @@ bool CreateScreen() {
 }
 
 // a quaternion's rotation as a 3x3 matrix, column vectors: r[row][col]
+XrQuaternionf QMul(const XrQuaternionf& a, const XrQuaternionf& b) {
+    return {a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+            a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
+}
+
+XrVector3f QRotate(const XrQuaternionf& q, const XrVector3f& v) {
+    XrQuaternionf p{v.x, v.y, v.z, 0}, c{-q.x, -q.y, -q.z, q.w};
+    XrQuaternionf r = QMul(QMul(q, p), c);
+    return {r.x, r.y, r.z};
+}
+
 void Rotation(const XrQuaternionf& q, float r[3][3]) {
     float x = q.x, y = q.y, z = q.z, w = q.w;
     r[0][0] = 1 - 2 * (y * y + z * z), r[0][1] = 2 * (x * y - z * w), r[0][2] = 2 * (x * z + y * w);
@@ -357,6 +375,29 @@ bool InPlay() { return g_in_play; }
 
 bool StereoFrame() { return g_stereo && g_frame.kind == Frame::kEye; }
 
+bool HeadAim(float& yaw, float& pitch) {
+    if (!g_in_play || !g_head) return false;
+    XrTime t = g_latest_time.load();
+    if (!t) return false;
+    // where the head will be as the frame is seen: some frames on, as the game's frame waits its turn to draw
+    XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
+    if (xrLocateSpace(g_head, g_local, t + 2 * g_period, &loc) != XR_SUCCESS ||
+        !(loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT))
+        return false;
+    XrVector3f f = QRotate(loc.pose.orientation, {0, 0, -1});
+    constexpr float kDeg = 57.29578f;
+    yaw = std::atan2(-f.x, -f.z) * kDeg;
+    pitch = -std::asin(std::clamp(f.y, -1.0f, 1.0f)) * kDeg;
+    return true;
+}
+
+void DrawnHead(bool on, float yaw, float pitch) {
+    constexpr float kRad = 0.017453293f;
+    g_used_yaw = yaw * kRad;
+    g_used_pitch = -pitch * kRad;
+    g_used_on = on;
+}
+
 bool EyeTangents(float& l, float& r, float& u, float& d) {
     if (!StereoFrame()) return false;
     l = std::tan(g_draw.fov.angleLeft);
@@ -379,7 +420,19 @@ bool EyeCamera(const float* p, float eye[16], float proj[16]) {
     float d = left ? 1 - a : 1 + a;
     float f = std::fabs(d) > 1e-6f ? b / d : 1e6f;  // an infinite far plane: far enough
     if (!(n > 0) || !(f > n)) return false;
-    EyeMatrix(g_draw.pose, left, eye);
+    // head aim: the game camera already turned with the head (yaw, pitch); the eye is taken relative to that turn,
+    // leaving it its offset, the roll and what the head moved since
+    XrPosef pose = g_draw.pose;
+    if (g_used_on) {
+        float hy = g_used_yaw * 0.5f, hp = g_used_pitch * 0.5f;
+        // the turn: yaw about y, then pitch about x; inverse by its conjugate
+        XrQuaternionf qy{0, std::sin(hy), 0, std::cos(hy)}, qx{std::sin(hp), 0, 0, std::cos(hp)};
+        XrQuaternionf t = QMul(qy, qx);
+        XrQuaternionf inv{-t.x, -t.y, -t.z, t.w};
+        pose.orientation = QMul(inv, pose.orientation);
+        pose.position = QRotate(inv, pose.position);
+    }
+    EyeMatrix(pose, left, eye);
     float l = std::tan(g_draw.fov.angleLeft), r = std::tan(g_draw.fov.angleRight);
     float u = std::tan(g_draw.fov.angleUp), dn = std::tan(g_draw.fov.angleDown);
     std::memset(proj, 0, 16 * sizeof(float));
@@ -582,6 +635,9 @@ bool StartSession(VkInstance instance, VkPhysicalDevice pd, VkDevice dev, uint32
     rs.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL;
     rs.poseInReferenceSpace.orientation.w = 1;
     if (!Check(xrCreateReferenceSpace(g_session, &rs, &g_local), "xrCreateReferenceSpace")) return false;
+    // the head, for head aim (HeadAim)
+    rs.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
+    if (!Check(xrCreateReferenceSpace(g_session, &rs, &g_head), "xrCreateReferenceSpace view")) return false;
     return CreateScreen();
 }
 
@@ -618,6 +674,7 @@ Frame BeginFrame() {
     g_begun = true;
     g_display_time = fs.predictedDisplayTime;
     if (fs.predictedDisplayPeriod > 0) g_period = fs.predictedDisplayPeriod;
+    g_latest_time.store(g_display_time);
     SyncInput();
     ApplyRumble();
     if (!fs.shouldRender) return g_frame;
@@ -739,6 +796,8 @@ void EndFrame() {}
 bool StereoFrame() { return false; }
 bool EyeCamera(const float*, float*, float*) { return false; }
 bool EyeTangents(float&, float&, float&, float&) { return false; }
+bool HeadAim(float&, float&) { return false; }
+void DrawnHead(bool, float, float) {}
 bool InPlay() { return false; }
 void Merge(int, input::Pad&) {}
 void Rumble(int, uint16_t, uint16_t) {}

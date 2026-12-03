@@ -14,6 +14,7 @@
 #include "game/flash.h"
 #include "game/layout.h"
 #include "xdk/hle.h"
+#include "xr.h"
 
 using namespace kernel;
 using namespace layout;
@@ -27,6 +28,10 @@ namespace game {
 void Aimbot(X86Context& ctx);  // esp.cpp
 }
 
+namespace gpu {
+void RecordHead(bool on, float yaw, float pitch);  // d3d/render_thread.cpp
+}
+
 // degrees a count at sensitivity 1
 constexpr float kDegrees = 0.05f;
 
@@ -38,9 +43,47 @@ constexpr uint32_t kControllerAimHeld = 0x104;
 
 // esi the player's controller, xmm2 the zoom scale, kept for the touch controls' scope zoom. The game adds the stick,
 // clamps the pitch and wraps the yaw after this.
+// Head aim, in the headset's play: the head's turn since the last update onto the yaw (the stick turns the body on
+// top), its pitch as the pitch (the stick has none, xr::Merge). The renderer is told the turn this frame's camera is
+// made with, in order with its draws, and draws the eyes relative to it
+struct HeadState {
+    bool on = false;
+    float yaw = 0;                        // the head's, last added
+    float written = 0;                    // the pitch set, which the game clamps after
+    float low = -89.0f, high = 89.0f;     // the game's clamp, as learned from what it left of a write
+};
+HeadState g_head;
+
+void HeadAim(X86Context& ctx) {
+    float hy, hp;
+    if (!xr::HeadAim(hy, hp)) {
+        if (g_head.on) gpu::RecordHead(false, 0, 0);
+        g_head.on = false;
+        return;
+    }
+    float& yaw = G<float>(ctx.esi + kControllerYaw);
+    float& pitch = G<float>(ctx.esi + kControllerPitch);
+    if (g_head.on) {
+        // a steep pitch the game cut short: its limit, so the renderer is told the pitch the camera has
+        if (std::fabs(g_head.written) > 45.0f && std::fabs(pitch - g_head.written) > 1e-3f &&
+            std::fabs(pitch) < std::fabs(g_head.written)) {
+            if (g_head.written > 0) g_head.high = pitch;
+            else g_head.low = pitch;
+            LOGI("head aim: the game's pitch stops at %.1f", pitch);
+        }
+        yaw += std::remainder(hy - g_head.yaw, 360.0f);
+    }
+    g_head.yaw = hy;
+    pitch = std::clamp(hp, g_head.low, g_head.high);
+    g_head.written = pitch;
+    g_head.on = true;
+    gpu::RecordHead(true, hy, pitch);
+}
+
 void MouseLook(X86Context& ctx, uint8_t*) {
     game::g_zoom = ctx.xmm[2].f[0];
     game::Aimbot(ctx);
+    if (xr::kEnabled) HeadAim(ctx);
     float dx;
     float dy;
     if (!input::TakeMouse(dx, dy)) return;
@@ -50,7 +93,8 @@ void MouseLook(X86Context& ctx, uint8_t*) {
 }
 
 // false with the keyboard or mouse used last: no pull of the view to a target, no shots bent to one
-bool AimAssist(X86Context&, uint8_t*) { return !input::KeyboardActive(); }
+// none in the headset either: the head aims, and a pull would turn the view under it
+bool AimAssist(X86Context&, uint8_t*) { return !input::KeyboardActive() && !xr::InPlay(); }
 
 // ebx the player's controller past the game's toggle aim, scopes and all
 void HoldAim(X86Context& ctx, uint8_t*) {
