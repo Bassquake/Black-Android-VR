@@ -48,7 +48,8 @@ if exist assets\%GAME_XBE% goto :havexbe
 set "ISO="
 for %%f in (assets\*.iso iso\*.iso) do if not defined ISO set "ISO=%%f"
 if not defined ISO goto :nogame
-where python >nul 2>nul || (echo       %GAME_XBE% is not in assets and Python is missing to take it from %ISO%. & goto :nogame)
+rem no %ISO% inside ( ): a ")" in the file name, as in "Black (USA).iso", would end the block
+where python >nul 2>nul || goto :nopython
 if not exist assets mkdir assets
 echo       taking it from %ISO%
 python -I tools\xdvdfs.py "%ISO%" %GAME_XBE% assets\%GAME_XBE% || goto :fail
@@ -71,7 +72,8 @@ rem ---------------------------------------------------------------- Android
 echo [5/5] APK: the game code for arm64, 30 to 90 minutes the first time
 if not exist local.properties echo sdk.dir=%ANDROID_HOME:\=/%> local.properties
 rem GRADLE_ARGS: more for Gradle, as the release workflow's -PversionCode and -PversionName
-call gradlew.bat assembleRelease %GRADLE_ARGS% || goto :fail
+rem full path: cmd skips the current folder when NoDefaultCurrentDirectoryInExePath is set
+call "%~dp0gradlew.bat" assembleRelease %GRADLE_ARGS% || goto :fail
 
 echo.
 echo   %GAME_TITLE% for Android built.
@@ -88,6 +90,8 @@ echo       The Android SDK was not found complete. Install Android Studio, then 
 echo       Android SDK Platform 34, NDK 28.2.13676358 and CMake 3.31.6.
 goto :fail
 
+:nopython
+echo       %GAME_XBE% is not in assets and Python is missing to take it from %ISO%.
 :nogame
 echo   Put the game in the assets folder first: %GAME_XBE% from the USA release, or its disc image (.iso)
 echo     %CD%\assets

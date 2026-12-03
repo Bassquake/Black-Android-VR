@@ -1,0 +1,188 @@
+
+  Black
+  =================
+
+[1/5] Tools
+'vswhere.exe' is not recognized as an internal or external command,
+operable program or batch file.
+[2/5] default.xbe
+[3/5] Recompiler
+CMake Deprecation Warning at K:/Coding/Black-Android-VR/out/build/android-tools/_deps/zydis-src/CMakeLists.txt:1 (cmake_minimum_required):
+  Compatibility with CMake < 3.10 will be removed from a future version of
+  CMake.
+
+  Update the VERSION argument <min> value.  Or, use the <min>...<max> syntax
+  to tell CMake that the project requires at least <min> but has been updated
+  to work with policies introduced by <max> or earlier.
+
+
+CMake Deprecation Warning at K:/Coding/Black-Android-VR/out/build/android-tools/_deps/zydis-src/dependencies/zycore/CMakeLists.txt:5 (cmake_minimum_required):
+  Compatibility with CMake < 3.10 will be removed from a future version of
+  CMake.
+
+  Update the VERSION argument <min> value.  Or, use the <min>...<max> syntax
+  to tell CMake that the project requires at least <min> but has been updated
+  to work with policies introduced by <max> or earlier.
+
+
+[4/5] Recompiling default.xbe into generated\game
+default.xbe: title 45410083 entry 00025A3F kernel thunk 00282FE0
+direct: 789 functions, 40659 instructions
+pointer seeds: 3070 accepted, 1227 rejected
+gap fill: 6431 functions
+c++ eh: 0 catch blocks, 0 continuations
+late pointer seeds: 0
+overlapping decodes: 4028
+total: 15042 functions, 680140 instructions, 2266213 code bytes of 2564056, 457 jump tables, 18 callback entries
+functions 15042
+instructions 798292
+unimplemented aaa 15
+unimplemented aad 12
+unimplemented aam 18
+unimplemented aas 127
+unimplemented arpl 15
+unimplemented bound 27
+unimplemented daa 18
+unimplemented das 5
+unimplemented enter 13
+unimplemented fbstp 1
+unimplemented ffreep 1
+unimplemented insb 11
+unimplemented insd 11
+unimplemented int1 10
+unimplemented into 23
+unimplemented iretd 35
+unimplemented lar 1
+unimplemented lds 22
+unimplemented les 94
+unimplemented lfs 1
+unimplemented lldt 2
+unimplemented lss 1
+unimplemented outsb 12
+unimplemented outsd 7
+unimplemented salc 6
+unimplemented sldt 2
+unimplemented str 1
+unimplemented verr 1
+[5/5] APK: the game code for arm64, 30 to 90 minutes the first time
+
+Welcome to Gradle 8.13!
+
+Here are the highlights of this release:
+ - Daemon JVM auto-provisioning
+ - Enhancements for Scala plugin and JUnit testing
+ - Improvements for build authors and plugin developers
+
+For more details see https://docs.gradle.org/8.13/release-notes.html
+
+
+> Task :app:fetchSDL
+Cloning into 'K:\Coding\Black-Android-VR\third_party\SDL'...
+Note: switching to 'fa2c02bb6e21974a89ea9824bc53c9932abe5f9c'.
+
+You are in 'detached HEAD' state. You can look around, make experimental
+changes and commit them, and you can discard any commits you make in this
+state without impacting any branches by switching back to a branch.
+
+If you want to create a new branch to retain commits you create, you may
+do so (now or later) by using -c with the switch command. Example:
+
+  git switch -c <new-branch-name>
+
+Or undo this operation with:
+
+  git switch -
+
+Turn off this advice by setting config variable advice.detachedHead to false
+
+Updating files:  29% (652/2194)Updating files:  30% (659/2194)Updating files:  31% (681/2194)Updating files:  32% (703/2194)Updating files:  33% (725/2194)Updating files:  34% (746/2194)Updating files:  35% (768/2194)Updating files:  36% (790/2194)Updating files:  37% (812/2194)Updating files:  38% (834/2194)Updating files:  39% (856/2194)Updating files:  40% (878/2194)Updating files:  41% (900/2194)Updating files:  42% (922/2194)Updating files:  43% (944/2194)Updating files:  44% (966/2194)Updating files:  45% (988/2194)Updating files:  46% (1010/2194)Updating files:  47% (1032/2194)Updating files:  48% (1054/2194)Updating files:  49% (1076/2194)Updating files:  50% (1097/2194)Updating files:  51% (1119/2194)Updating files:  52% (1141/2194)Updating files:  53% (1163/2194)Updating files:  54% (1185/2194)Updating files:  55% (1207/2194)Updating files:  56% (1229/2194)Updating files:  57% (1251/2194)Updating files:  58% (1273/2194)Updating files:  59% (1295/2194)Updating files:  60% (1317/2194)Updating files:  61% (1339/2194)Updating files:  62% (1361/2194)Updating files:  63% (1383/2194)Updating files:  64% (1405/2194)Updating files:  65% (1427/2194)Updating files:  66% (1449/2194)Updating files:  67% (1470/2194)Updating files:  68% (1492/2194)Updating files:  69% (1514/2194)Updating files:  69% (1523/2194)Updating files:  70% (1536/2194)Updating files:  71% (1558/2194)Updating files:  72% (1580/2194)Updating files:  73% (1602/2194)Updating files:  74% (1624/2194)Updating files:  75% (1646/2194)Updating files:  76% (1668/2194)Updating files:  77% (1690/2194)Updating files:  78% (1712/2194)Updating files:  79% (1734/2194)Updating files:  80% (1756/2194)Updating files:  81% (1778/2194)Updating files:  82% (1800/2194)Updating files:  83% (1822/2194)Updating files:  84% (1843/2194)Updating files:  85% (1865/2194)Updating files:  86% (1887/2194)Updating files:  87% (1909/2194)Updating files:  88% (1931/2194)Updating files:  89% (1953/2194)Updating files:  90% (1975/2194)Updating files:  91% (1997/2194)Updating files:  92% (2019/2194)Updating files:  93% (2041/2194)Updating files:  94% (2063/2194)Updating files:  95% (2085/2194)Updating files:  96% (2107/2194)Updating files:  97% (2129/2194)Updating files:  98% (2151/2194)Updating files:  99% (2173/2194)Updating files: 100% (2194/2194)Updating files: 100% (2194/2194), done.
+
+> Task :app:preBuild
+> Task :app:preReleaseBuild
+> Task :app:configureCMakeRelWithDebInfo[arm64-v8a]
+
+> Task :app:buildCMakeRelWithDebInfo[arm64-v8a]
+C/C++: ninja: Entering directory `K:\Coding\Black-Android-VR\app\.cxx\RelWithDebInfo\1l2nt1c6\arm64-v8a'
+C/C++: K:/Coding/Black-Android-VR/third_party/SDL/src/sensor/android/SDL_androidsensor.c:140:26: warning: 'ASensorManager_getInstance' is deprecated: first deprecated in Android 26 - Use ASensorManager_getInstanceForPackage instead [-Wdeprecated-declarations]
+C/C++:   140 |     SDL_sensor_manager = ASensorManager_getInstance();
+C/C++:       |                          ^
+C/C++: C:/Users/Bilbo/AppData/Local/Android/Sdk/ndk/28.2.13676358/toolchains/llvm/prebuilt/windows-x86_64/sysroot/usr/include/android/sensor.h:751:17: note: 'ASensorManager_getInstance' has been explicitly marked deprecated here
+C/C++:   751 | ASensorManager* ASensorManager_getInstance()
+C/C++:       |                 ^
+C/C++: 1 warning generated.
+
+> Task :app:mergeReleaseJniLibFolders
+> Task :app:checkReleaseDuplicateClasses
+> Task :app:checkReleaseAarMetadata
+> Task :app:javaPreCompileRelease
+> Task :app:processReleaseNavigationResources
+> Task :app:mergeReleaseNativeLibs
+> Task :app:compileReleaseNavigationResources
+> Task :app:generateReleaseResValues
+> Task :app:mapReleaseSourceSetPaths
+> Task :app:generateReleaseResources
+> Task :app:stripReleaseDebugSymbols
+> Task :app:packageReleaseResources
+> Task :app:createReleaseCompatibleScreenManifests
+> Task :app:extractDeepLinksRelease
+> Task :app:mergeReleaseResources
+> Task :app:parseReleaseLocalResources
+> Task :app:processReleaseMainManifest
+> Task :app:extractReleaseNativeSymbolTables
+> Task :app:processReleaseManifest
+> Task :app:desugarReleaseFileDependencies
+> Task :app:mergeReleaseStartupProfile
+> Task :app:mergeReleaseArtProfile
+> Task :app:processReleaseManifestForPackage
+> Task :app:mergeExtDexRelease
+> Task :app:mergeReleaseShaders
+> Task :app:compileReleaseShaders NO-SOURCE
+> Task :app:generateReleaseAssets UP-TO-DATE
+> Task :app:mergeReleaseAssets
+> Task :app:compressReleaseAssets
+> Task :app:extractReleaseVersionControlInfo
+> Task :app:extractProguardFiles
+> Task :app:processReleaseJavaRes NO-SOURCE
+> Task :app:collectReleaseDependencies
+> Task :app:mergeReleaseJavaResource
+> Task :app:sdkReleaseDependencyData
+> Task :app:validateSigningRelease
+> Task :app:writeReleaseAppMetadata
+> Task :app:writeReleaseSigningConfigVersions
+> Task :app:processReleaseResources
+> Task :app:mergeReleaseNativeDebugMetadata
+
+> Task :app:compileReleaseJavaWithJavac
+Note: Some input files use or override a deprecated API.
+Note: Recompile with -Xlint:deprecation for details.
+
+> Task :app:dexBuilderRelease
+> Task :app:mergeReleaseGlobalSynthetics
+> Task :app:mergeDexRelease
+> Task :app:generateReleaseLintVitalReportModel
+> Task :app:compileReleaseArtProfile
+> Task :app:optimizeReleaseResources
+> Task :app:lintVitalAnalyzeRelease
+> Task :app:lintVitalReportRelease
+> Task :app:lintVitalRelease
+> Task :app:packageRelease
+> Task :app:createReleaseApkListingFileRedirect
+> Task :app:assembleRelease
+
+[Incubating] Problems report is available at: file:///K:/Coding/Black-Android-VR/build/reports/problems/problems-report.html
+
+Deprecated Gradle features were used in this build, making it incompatible with Gradle 9.0.
+
+You can use '--warning-mode all' to show the individual deprecation warnings and determine if they come from your own scripts or plugins.
+
+For more on this, please refer to https://docs.gradle.org/8.13/userguide/command_line_interface.html#sec:command_line_warnings in the Gradle documentation.
+
+BUILD SUCCESSFUL in 4m 37s
+52 actionable tasks: 52 executed
+
+  Black for Android built.
+  app\build\outputs\apk\release\app-release.apk
+
+  Install it with: adb install -r app\build\outputs\apk\release\app-release.apk
+  Then copy the game files to the phone, see README.md.
+
