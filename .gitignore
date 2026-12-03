@@ -6,6 +6,7 @@
 *.exe
 *.obj
 *.o
+/build.log
 
 # Android build: Gradle's caches, the native build, SDL cloned by Gradle, the SDK path
 /.gradle/
