@@ -39,8 +39,10 @@ constexpr uint32_t kHeaderRing = 1u << 20;  // guest memory for header copies; a
 
 enum class WaitFor : uint8_t { ReadBack, Resource, Fence, Flush, Copy, Frame, Count };
 
-// Head: the headset's head aim for the draws after it (RecordHead)
-enum class Op : uint8_t { State, Draw, Clear, Copy, Present, Sync, RecordLate, Flush, Gamma, ClearReport, GetReport, Head };
+// Head: the headset's aim for the draws after it (RecordHead); Gun: they are the first person models (RecordGun)
+enum class Op : uint8_t {
+    State, Draw, Clear, Copy, Present, Sync, RecordLate, Flush, Gamma, ClearReport, GetReport, Head, Gun
+};
 
 struct Cmd {
     Op op;
@@ -481,6 +483,7 @@ private:
             case Op::ClearReport: inner_->ClearReport(); break;
             case Op::GetReport: inner_->GetReport(c.a); break;
             case Op::Head: xr::DrawnHead(c.a != 0, c.f, std::bit_cast<float>(c.b)); break;
+            case Op::Gun: xr::GunPass(c.a != 0); break;
         }
     }
 
@@ -497,6 +500,12 @@ private:
         c.a = on;
         c.f = yaw;
         c.b = std::bit_cast<uint32_t>(pitch);
+        cur_->cmds.push_back(c);
+    }
+    void RecordGun(bool on) {
+        if (gettid() != title_tid_.load()) return;  // drawn from elsewhere: left as the game draws it
+        Cmd c{Op::Gun};
+        c.a = on;
         cur_->cmds.push_back(c);
     }
     static inline Threaded* g_threaded = nullptr;
@@ -550,6 +559,10 @@ private:
 void RecordHead(bool on, float yaw, float pitch) {
     if (Threaded::g_threaded) Threaded::g_threaded->RecordHead(on, yaw, pitch);
     else xr::DrawnHead(on, yaw, pitch);
+}
+
+void RecordGun(bool on) {
+    if (Threaded::g_threaded) Threaded::g_threaded->RecordGun(on);
 }
 
 std::unique_ptr<Backend> CreateThreadedBackend(std::unique_ptr<Backend> inner) {

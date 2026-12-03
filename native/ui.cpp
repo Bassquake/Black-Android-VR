@@ -7,7 +7,9 @@
 
 #include <imgui.h>
 
+#include "core/input.h"
 #include "host.h"
+#include "xr.h"
 
 namespace ui {
 
@@ -124,8 +126,34 @@ void NewFrame(float width, float height) {
     io.DisplaySize = ImVec2(width, height);
     io.DisplayFramebufferScale = ImVec2(1, 1);
 
-    // the first controller steps through the panel
+    // the headset: the Touch controllers step through the panel. A selects, B backs out, the left stick or the
+    // right as a dpad moves, the grips change pages
     io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
+    input::Pad tp;
+    if (xr::UiPad(tp)) {
+        io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+        auto stick_dir = [](int16_t v, int dir) { return dir * v / 32767.0f > 0.5f; };
+        io.AddKeyEvent(ImGuiKey_GamepadFaceDown, tp.analog[0] != 0);
+        io.AddKeyEvent(ImGuiKey_GamepadFaceRight, tp.analog[1] != 0);
+        io.AddKeyEvent(ImGuiKey_GamepadFaceLeft, tp.analog[2] != 0);
+        io.AddKeyEvent(ImGuiKey_GamepadFaceUp, tp.analog[3] != 0);
+        io.AddKeyEvent(ImGuiKey_GamepadL1, tp.analog[5] > 0x80);
+        io.AddKeyEvent(ImGuiKey_GamepadR1, tp.analog[4] > 0x80);
+        io.AddKeyEvent(ImGuiKey_GamepadStart, (tp.buttons & 0x10) != 0);
+        io.AddKeyEvent(ImGuiKey_GamepadBack, (tp.buttons & 0x20) != 0);
+        io.AddKeyEvent(ImGuiKey_GamepadDpadUp, stick_dir(tp.ry, 1));
+        io.AddKeyEvent(ImGuiKey_GamepadDpadDown, stick_dir(tp.ry, -1));
+        io.AddKeyEvent(ImGuiKey_GamepadDpadLeft, stick_dir(tp.rx, -1));
+        io.AddKeyEvent(ImGuiKey_GamepadDpadRight, stick_dir(tp.rx, 1));
+        auto axis = [&](ImGuiKey neg, ImGuiKey pos, float v) {
+            io.AddKeyAnalogEvent(neg, v < -0.3f, v < -0.3f ? -v : 0);
+            io.AddKeyAnalogEvent(pos, v > 0.3f, v > 0.3f ? v : 0);
+        };
+        axis(ImGuiKey_GamepadLStickLeft, ImGuiKey_GamepadLStickRight, tp.lx / 32767.0f);
+        // the pad's y is up, ImGui's stick down is positive
+        axis(ImGuiKey_GamepadLStickUp, ImGuiKey_GamepadLStickDown, -tp.ly / 32767.0f);
+        return;
+    }
     int count = 0;
     SDL_JoystickID* ids = SDL_GetGamepads(&count);
     SDL_Gamepad* pad = count ? SDL_GetGamepadFromID(ids[0]) : nullptr;

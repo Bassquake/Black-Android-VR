@@ -67,12 +67,32 @@ bool EyeTangents(float& left, float& right, float& up, float& down);
 // any thread: in play, where the game is seen in stereo; the menu, pause and films are on the screen
 bool InPlay();
 
-// Head aim. Game thread: the head's yaw (left positive) and pitch (down positive) in degrees, as the game's player
-// controller takes them, where the head will be as the frame is seen; false out of play. Render thread, in order
-// with the frame's draws (gpu::RecordHead): the yaw and pitch that frame's game camera was made with, so the eyes
-// are drawn relative to it; on false the eyes take the whole head pose
-bool HeadAim(float& yaw, float& pitch);
+// Aim. Game thread: the head's yaw (left positive) and pitch (down positive) in degrees, as the game's player
+// controller takes them for its camera, where the head will be as the frame is seen (the right hand is located with
+// it, for HandDirection and GunWorld); false out of play. Render thread, in order with the frame's draws
+// (gpu::RecordHead): the yaw and pitch that frame's game camera was made with, so the eyes and the gun are drawn
+// relative to it; on false the eyes take the whole head pose
+bool Aim(float& yaw, float& pitch);
 void DrawnHead(bool on, float yaw, float pitch);
+// render thread, in order with the draws (gpu::RecordGun): the first person models (gun, arms, muzzle) are drawn.
+// GunMatrix: for them, in the game camera's space (Direct3D row vectors), from where the game holds the gun to the
+// hand; false for any other draw
+void GunPass(bool on);
+bool GunMatrix(bool left_handed, float g[16]);
+// game thread: the yaw and pitch (degrees, the controller's) the camera took from Aim; then GunWorld, for the
+// game's view matrix, the world's change (row vectors) that moves what the game puts at its gun (muzzle flash,
+// tracers) onto the hand as the renderer draws the gun
+void AimUsed(float yaw, float pitch);
+bool GunWorld(const float* view, float w[16]);
+// game thread, where shots go: the right hand's yaw and pitch as Aim gives the head's, and its axes (right, up,
+// ahead) in the game camera's space, Direct3D's
+bool HandAngles(float& yaw, float& pitch);
+bool HandBasis(float rows[3][3]);
+// game thread: the snap turns (degrees, left positive) the right stick made since the last call
+float TakeSnap();
+// any thread: the Touch controllers as a pad, for the settings panel (both thumbsticks clicked opens it); false
+// while the headset has no focus
+bool UiPad(input::Pad& out);
 
 // game thread: the Touch controllers onto port 0's pad, and its rumble onto their haptics
 void Merge(int port, input::Pad& p);

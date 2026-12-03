@@ -23,6 +23,12 @@ void ViewScale(float xy);
 
 namespace game {
 void EspCamera();  // esp.cpp
+uint32_t AimController();  // mouse.cpp
+float AimHeadYaw();
+}
+
+namespace gpu {
+void RecordGun(bool on);  // d3d/render_thread.cpp
 }
 
 namespace {
@@ -191,7 +197,8 @@ static float Widen(uint32_t degrees) {
 }
 
 static float g_gun = 1.0f;  // the gun's picture over the view's
-constexpr uint32_t kHeadsetCullFov = 120;  // degrees across, the game's view while the headset's eyes draw
+// degrees across, the game's view while the headset's eyes draw: wide enough to hold an eye's
+constexpr uint32_t kHeadsetCullFov = 120;
 
 // The view of play, 70 over the zoom: the setting from the hip, the game's own once the aim is in.
 // ecx the weapon, xmm0 its zoom. Scripted cameras write theirs after this
@@ -213,16 +220,42 @@ void FieldOfView(X86Context& ctx, uint8_t*) {
 X86_EXTERN_FUNC(__imp__sub_00176F60);
 X86_FUNC(sub_00176F60) {
     if (ctx.esi == R32(kDisplay) + kDisplayDrawLists + kAlphaDrawList * kDrawListSize) game::EspCamera();
-    bool gun = g_gun != 1 && ctx.esi == R32(kDisplay) + kDisplayDrawLists + kGunDrawList * kDrawListSize;
+    bool list = ctx.esi == R32(kDisplay) + kDisplayDrawLists + kGunDrawList * kDrawListSize;
+    bool gun = g_gun != 1 && list;
+    // the headset: the renderer moves these onto the right hand
+    bool hand = list && xr::InPlay();
     if (gun) d3d::ViewScale(g_gun);
+    if (hand) gpu::RecordGun(true);
     __imp__sub_00176F60(ctx, base);
+    if (hand) gpu::RecordGun(false);
     if (gun) d3d::ViewScale(1);
 }
 
+// the headset: the world's change that takes what sits on the gun onto the right hand, as the gun is drawn there
+static bool HandWorld(float w[16]) {
+    if (!xr::InPlay()) return false;
+    float view[16];
+    std::memcpy(view, HostPtr(kDevice + XDK_CDevice_Transforms), sizeof(view));
+    return xr::GunWorld(view, w);
+}
+
+// whether what sits on the gun is moved: the viewmodel setting, or the headset's hand
+static bool GunMoved() {
+    float w[16];
+    return g_gun != 1 || HandWorld(w);
+}
+
 // What sits on the gun follows its picture: across the player's view a point or an axis grows by the same share,
-// its depth stays
+// its depth stays. In the headset it goes with the gun onto the hand
 static void OnGun(uint32_t at, bool point) {
     float* v = &G<float>(at);
+    float w[16];
+    if (HandWorld(w)) {
+        float o[3];
+        for (int c = 0; c < 3; c++) o[c] = v[0] * w[c] + v[1] * w[4 + c] + v[2] * w[8 + c] + (point ? w[12 + c] : 0);
+        std::memcpy(v, o, sizeof(o));
+        return;
+    }
     const float* forward = &G<float>(Player() + kPlayerForward);
     const float* eye = &G<float>(Player() + kPlayerEye);
     float d[3];
@@ -238,7 +271,7 @@ constexpr uint32_t kMatrixPosition = 48;  // the last of a matrix's four rows
 
 // A locator's matrix moved onto the gun's picture, as a copy: the game's own stays where bullets start
 static uint32_t Follow(uint32_t matrix, uint32_t owner, bool axes) {
-    if (g_gun == 1 || matrix == 0x5655C0 || owner != Player()) return matrix;
+    if (!GunMoved() || matrix == 0x5655C0 || owner != Player()) return matrix;
     static uint32_t copy = mem::AllocSystem(64, 16);
     std::memcpy(HostPtr(copy), HostPtr(matrix), 64);
     for (uint32_t row = axes ? 0 : kMatrixPosition; row < 64; row += 16) OnGun(copy + row, row == kMatrixPosition);
@@ -262,7 +295,7 @@ constexpr uint32_t kShotWeapon = 4;
 void TracerStart(X86Context& ctx, uint8_t*) {
     uint32_t shot = R32(ctx.esi + kBulletShot);
     uint32_t weapon = shot ? R32(shot + kShotWeapon) : 0;
-    if (g_gun == 1 || !weapon || R32(weapon + kWeaponOwner) != Player()) return;
+    if (!GunMoved() || !weapon || R32(weapon + kWeaponOwner) != Player()) return;
     static uint32_t copy = mem::AllocSystem(16, 16);
     std::memcpy(HostPtr(copy), HostPtr(ctx.eax), 16);
     ctx.eax = copy;
@@ -278,7 +311,7 @@ X86_FUNC(sub_001D2860) {
     uint32_t from = R32(ctx.esp);
     uint32_t out = R32(ctx.esp + 4);
     __imp__sub_001D2860(ctx, base);
-    if (g_gun != 1 && (from == kFromTracerA || from == kFromTracerB)) OnGun(out + kMatrixPosition, true);
+    if (GunMoved() && (from == kFromTracerA || from == kFromTracerB)) OnGun(out + kMatrixPosition, true);
 }
 
 // Recoil dies away by a factor a frame. ebx the player: the kick a shot leaves (0x1EFE58) is spent here before
@@ -360,9 +393,58 @@ static void RestoreAmmo(uint32_t weapon, const KeptAmmo& kept) {
 
 // the wait between a weapon's shots. The frame of a first shot is part of it: the fire clip runs that frame too
 // and holds its next shot where the wait ends
+// LOG_FIRST at the report level, which a release build shows
+#define REPORT_FIRST(n, ...) do { static int _c = 0; if (_c++ < (n)) LOGR(__VA_ARGS__); } while (0)
+
+static bool me_is_player(uint32_t weapon) { return R32(weapon + kWeaponOwner) == Player(); }
+
+// the headset: the camera turns with the head, the shots go where the right hand points. Around a player's weapon
+// update the player's camera axes (right, up, forward rows of its matrix at +0xD0) and the controller's yaw and
+// pitch are the hand's; then the head's again
+constexpr uint32_t kPlayerAxes = 0xD0;
+struct AimSwap {
+    uint32_t axes = 0, controller = 0;
+    float kept[12] = {};
+    float kept_yaw = 0, kept_pitch = 0;
+    explicit AimSwap(uint32_t me) {
+        if (me != Player() || !xr::InPlay()) return;
+        float basis[3][3], hy, hp;
+        if (!xr::HandBasis(basis) || !xr::HandAngles(hy, hp)) {
+            REPORT_FIRST(3, "hand aim: no hand for the player's weapon");
+            return;
+        }
+        // the camera's axes in the world: what takes the hand's (in the camera's space) into the world
+        axes = me + kPlayerAxes;
+        float* m = &G<float>(axes);
+        std::memcpy(kept, m, sizeof(kept));
+        REPORT_FIRST(2, "hand aim: the player's axes %.2f %.2f %.2f / %.2f %.2f %.2f / %.2f %.2f %.2f", m[0], m[1],
+                     m[2], m[4], m[5], m[6], m[8], m[9], m[10]);
+        for (int r = 0; r < 3; r++)
+            for (int c = 0; c < 3; c++)
+                m[r * 4 + c] = basis[r][0] * kept[c] + basis[r][1] * kept[4 + c] + basis[r][2] * kept[8 + c];
+        controller = game::AimController();
+        if (controller) {
+            float& yaw = G<float>(controller + 0x18);
+            float& pitch = G<float>(controller + 0x1C);
+            kept_yaw = yaw;
+            kept_pitch = pitch;
+            yaw = std::remainder(yaw + std::remainder(hy - game::AimHeadYaw(), 360.0f), 360.0f);
+            pitch = hp;
+        }
+    }
+    ~AimSwap() {
+        if (axes) std::memcpy(HostPtr(axes), kept, sizeof(kept));
+        if (controller) {
+            G<float>(controller + 0x18) = kept_yaw;
+            G<float>(controller + 0x1C) = kept_pitch;
+        }
+    }
+};
+
 X86_EXTERN_FUNC(__imp__sub_001EEFD0);
 X86_FUNC(sub_001EEFD0) {
     uint32_t weapon = R32(ctx.esp + 4);
+    AimSwap swap(R32(weapon + kWeaponOwner));
     float& wait = G<float>(weapon + kWeaponWait);
     float rest = wait;
     float dt = Dt();
@@ -370,6 +452,12 @@ X86_FUNC(sub_001EEFD0) {
     uint32_t rounds = Rounds(weapon);
     __imp__sub_001EEFD0(ctx, base);
     bool shot = Rounds(weapon) < rounds;
+    if (shot && me_is_player(weapon)) REPORT_FIRST(6, "hand aim: a shot, swapped %d", swap.axes ? 1 : 0);
+    if (shot && swap.axes) {
+        const float* h = &G<float>(swap.axes + 32);
+        REPORT_FIRST(6, "head aim: a shot along the hand %.2f %.2f %.2f, the head's forward %.2f %.2f %.2f", h[0], h[1],
+                  h[2], swap.kept[8], swap.kept[9], swap.kept[10]);
+    }
     RestoreAmmo(weapon, kept);
     uint32_t me = R32(weapon + kWeaponOwner);
     // the rapid fire cheat: a shot's wait, its fire mode's +0x20, is that many times shorter

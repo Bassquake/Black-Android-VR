@@ -43,41 +43,51 @@ constexpr uint32_t kControllerAimHeld = 0x104;
 
 // esi the player's controller, xmm2 the zoom scale, kept for the touch controls' scope zoom. The game adds the stick,
 // clamps the pitch and wraps the yaw after this.
-// Head aim, in the headset's play: the head's turn since the last update onto the yaw (the stick turns the body on
-// top), its pitch as the pitch (the stick has none, xr::Merge). The renderer is told the turn this frame's camera is
-// made with, in order with its draws, and draws the eyes relative to it
+// Hand aim, in the headset's play: the right controller's turn since the last update onto the yaw (the stick snaps
+// the body round on top), its pitch as the pitch (the stick has none, xr::Merge). The renderer is told the turn this
+// frame's camera is made with, in order with its draws, and draws the eyes and the gun relative to it
 struct HeadState {
     bool on = false;
-    float yaw = 0;                        // the head's, last added
+    float yaw = 0;                        // the hand's, last added
     float written = 0;                    // the pitch set, which the game clamps after
     float low = -89.0f, high = 89.0f;     // the game's clamp, as learned from what it left of a write
 };
 HeadState g_head;
+uint32_t g_controller = 0;  // the player's controller, as the look update last had it
+
+namespace game {
+// for the shots (hooks.cpp): the controller the head turns and the head's yaw it last took, 0 out of play
+uint32_t AimController() { return g_head.on ? g_controller : 0; }
+float AimHeadYaw() { return g_head.yaw; }
+}  // namespace game
 
 void HeadAim(X86Context& ctx) {
     float hy, hp;
-    if (!xr::HeadAim(hy, hp)) {
+    if (!xr::Aim(hy, hp)) {
         if (g_head.on) gpu::RecordHead(false, 0, 0);
         g_head.on = false;
         return;
     }
     float& yaw = G<float>(ctx.esi + kControllerYaw);
     float& pitch = G<float>(ctx.esi + kControllerPitch);
+    g_controller = ctx.esi;
     if (g_head.on) {
         // a steep pitch the game cut short: its limit, so the renderer is told the pitch the camera has
         if (std::fabs(g_head.written) > 45.0f && std::fabs(pitch - g_head.written) > 1e-3f &&
             std::fabs(pitch) < std::fabs(g_head.written)) {
             if (g_head.written > 0) g_head.high = pitch;
             else g_head.low = pitch;
-            LOGI("head aim: the game's pitch stops at %.1f", pitch);
+            LOGR("head aim: the game's pitch stops at %.1f", pitch);
         }
         yaw += std::remainder(hy - g_head.yaw, 360.0f);
     }
+    yaw = std::remainder(yaw + xr::TakeSnap(), 360.0f);
     g_head.yaw = hy;
     pitch = std::clamp(hp, g_head.low, g_head.high);
     g_head.written = pitch;
     g_head.on = true;
     gpu::RecordHead(true, hy, pitch);
+    xr::AimUsed(hy, pitch);
 }
 
 void MouseLook(X86Context& ctx, uint8_t*) {

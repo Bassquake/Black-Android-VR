@@ -1261,6 +1261,20 @@ private:
     std::map<uint32_t, TargetDraws> target_draws_;
     bool projection_logged_ = false;
     uint64_t hud_draws_ = 0;
+    uint64_t gun_draws_ = 0;
+    uint32_t gun_index_ = 0;  // the frame's first person draws so far
+    // the player's arms among the first person draws, which the headset hides. Each weapon's arms mesh is a little
+    // different (2923 to 2946 indices seen) but all share one texture: a mesh of about that size teaches it, then
+    // the texture finds the arms of any weapon
+    uint32_t arms_texture_ = 0;
+    bool IsArms(uint32_t count, uint32_t texture) {
+        bool by_size = count >= 2900 && count <= 2960;
+        if (by_size && texture && texture != arms_texture_) {
+            arms_texture_ = texture;
+            LOGR("xr: the arms' texture %08X", texture);
+        }
+        return by_size || (texture && texture == arms_texture_);
+    }
     // the game camera's projection: the one most perspective draws of the last eye frame used. Draws with it take
     // the eye, whatever their target (the scene, the glow and light shaft buffers composited over it); the HUD's
     // own perspective and the shadow maps' lights have others, and stay as the game draws them
@@ -1290,6 +1304,7 @@ private:
     }
     // each eye frame's end: its most used projection is the camera's for the next
     void LatchCamera() {
+        gun_index_ = 0;
         uint32_t best = 0, at = 0;
         for (uint32_t i = 0; i < proj_seen_n_; i++)
             if (proj_seen_[i].n > best) best = proj_seen_[i].n, at = i;
@@ -1326,8 +1341,9 @@ private:
             LOGR("xr:   projection %s%u draws: x %g y %g z %g %g shift %g %g", SameProj(p, camera_proj_) ? "(camera) " : "",
                  proj_seen_[i].n, p[0], p[5], p[10], p[14], p[8], p[9]);
         }
-        LOGR("xr:   %llu HUD draws onto the panel ahead", (unsigned long long)hud_draws_);
-        hud_draws_ = 0;
+        LOGR("xr:   %llu HUD draws onto the panel ahead, %llu gun draws onto the hand", (unsigned long long)hud_draws_,
+             (unsigned long long)gun_draws_);
+        hud_draws_ = gun_draws_ = 0;
         std::fill(std::begin(stereo_draws_), std::end(stereo_draws_), 0);
         target_draws_.clear();
     }
@@ -3130,6 +3146,25 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
             float vpm[16] = {sx, 0, 0, 0, 0, sy, 0, 0, 0, 0, dz != 0 ? dz : 1, 0, ox, oy, v.min_z, 1};
             if (Invert4(vpm, vpm_inv)) {
                 MatMul(vpm_inv, pinv, t0);
+                // the first person models: from where the game holds them onto the right hand, in camera space
+                float gun[16];
+                if (xr::GunMatrix(proj[11] > 0, gun)) {
+                    MatMul(t0, gun, t1);
+                    std::memcpy(t0, t1, sizeof(t0));
+                    gun_draws_++;
+                    // every few seconds, one frame's first person draws: what tells the arms from the guns
+                    TextureDesc td;
+                    bool described = s.textures[0] && Describe(s.textures[0], td);
+                    bool arms = IsArms(count, described ? td.data : 0);
+                    if (stereo_frames_ % 300 == 150)
+                        LOGR("xr: gun draw %u: %u indices, texture %08X %ux%u format %02X%s", gun_index_, count,
+                             described ? td.data : 0, described ? td.width : 0, described ? td.height : 0,
+                             described ? td.format : 0, arms ? ", the arms: hidden" : "");
+                    // the arms stay with the gun, not the player's hands: not drawn (all their vertices to w 0,
+                    // which clipping drops)
+                    if (arms) std::memset(t0, 0, sizeof(t0));
+                    gun_index_++;
+                }
                 MatMul(t0, eye, t1);
                 MatMul(t1, eye_proj, t0);
                 MatMul(t0, vpm, corr);

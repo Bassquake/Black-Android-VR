@@ -27,6 +27,7 @@
 #include <mutex>
 #include <vector>
 
+#include "common/menu.h"
 #include "core/input.h"
 #include "core/log.h"
 #include "host.h"
@@ -61,7 +62,29 @@ std::atomic<XrTime> g_latest_time{0};  // g_display_time for the game thread
 // up) the frame's game camera was made with, so the eyes are drawn relative to it (DrawnHead)
 XrSpace g_head = XR_NULL_HANDLE;
 std::atomic<bool> g_used_on{false};
+
+// snap turn (Merge, game thread): degrees a flick of the right stick turns, where it counts and lets go; the turns
+// owed to the game's yaw (TakeSnap)
+constexpr float kSnapDegrees = 30.0f;
+constexpr float kSnapAt = 0.7f, kSnapRelease = 0.3f;
+constexpr float kDpadAt = 0.6f;
+std::atomic<float> g_snap{0};
+bool g_snap_held = false;
+bool g_panel_combo = false;  // both thumbsticks held: the panel toggled once
 std::atomic<float> g_used_yaw{0}, g_used_pitch{0};
+
+// hand aim: the right controller's aim space, its pose as the eye being drawn sees it (g_draw's time), and on the
+// render thread whether the draws are the first person models (GunPass)
+XrSpace g_hand_space = XR_NULL_HANDLE;
+XrPosef g_draw_hand{};
+bool g_draw_hand_ok = false;
+bool g_gun_pass = false;
+// where the game holds the gun's grip, in its camera's space (metres: right, up, forward): moved onto the hand
+constexpr float kGunAnchor[3] = {0.12f, -0.10f, 0.33f};
+// the game thread's: the hand where Aim found it, and the turn the game camera took from it (AimUsed)
+XrPosef g_aim_pose{};
+bool g_aim_ok = false;
+float g_aim_used[2] = {};  // yaw, pitch: radians, OpenXR's
 
 // stereo: the frame being drawn draws g_eye from g_draw (pose and field of view); each eye's image was last drawn
 // from g_shown, which the compositor is told so it moves the picture to where the head is now
@@ -80,7 +103,7 @@ constexpr float kScreenDrop = 0.15f;
 
 // actions: the console pad's controls on the Touch controllers
 XrActionSet g_set = XR_NULL_HANDLE;
-enum Act { kMove, kLook, kFire, kAim, kA, kB, kX, kY, kGripL, kGripR, kThumbL, kThumbR, kMenu, kActs };
+enum Act { kMove, kLook, kFire, kAim, kA, kB, kX, kY, kGripL, kGripR, kThumbL, kThumbR, kMenu, kHandPose, kActs };
 XrAction g_act[kActs] = {};
 XrAction g_haptic = XR_NULL_HANDLE;
 XrPath g_hand[2] = {};  // left, right
@@ -204,6 +227,8 @@ bool CreateActions() {
         {kThumbL, "thumb_left", XR_ACTION_TYPE_BOOLEAN_INPUT, "/user/hand/left/input/thumbstick/click"},
         {kThumbR, "thumb_right", XR_ACTION_TYPE_BOOLEAN_INPUT, "/user/hand/right/input/thumbstick/click"},
         {kMenu, "menu", XR_ACTION_TYPE_BOOLEAN_INPUT, "/user/hand/left/input/menu/click"},
+        // the right hand's aim: where the gun points, and the game camera with it
+        {kHandPose, "hand_aim", XR_ACTION_TYPE_POSE_INPUT, "/user/hand/right/input/aim/pose"},
     };
     std::vector<XrActionSuggestedBinding> bindings;
     for (const Def& d : defs) {
@@ -343,7 +368,9 @@ void EyeMatrix(const XrPosef& eye, bool left_handed, float m[16]) {
 // whether the next frame draws an eye, which, and from where: the eyes take turns, each posed for when its
 // frame will be shown
 void PrepareNext() {
-    bool play = g_running && host::Foreground() && touch::LookActive() && g_eye_chain[0] && g_eye_chain[1];
+    // the settings panel is drawn on the screen, as the menus are
+    bool play = g_running && host::Foreground() && touch::LookActive() && !app::MenuOpen() && g_eye_chain[0] &&
+                g_eye_chain[1];
     g_in_play = play;
     if (!play || !g_display_time) {
         if (g_stereo) LOGR("xr: the screen");
@@ -367,6 +394,57 @@ void PrepareNext() {
     g_stereo = true;
     g_eye ^= 1;
     g_draw = v[g_eye];
+    XrSpaceLocation hand{XR_TYPE_SPACE_LOCATION};
+    g_draw_hand_ok = g_hand_space && xrLocateSpace(g_hand_space, g_local, li.displayTime, &hand) == XR_SUCCESS &&
+                     (hand.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) &&
+                     (hand.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT);
+    if (g_draw_hand_ok) g_draw_hand = hand.pose;
+}
+
+// a pose taken into the game camera's turn (yaw, pitch: radians, OpenXR's)
+XrPosef RelativeTo(XrPosef pose, float yaw, float pitch) {
+    float hy = yaw * 0.5f, hp = pitch * 0.5f;
+    // the turn: yaw about y, then pitch about x; inverse by its conjugate
+    XrQuaternionf qy{0, std::sin(hy), 0, std::cos(hy)}, qx{std::sin(hp), 0, 0, std::cos(hp)};
+    XrQuaternionf t = QMul(qy, qx);
+    XrQuaternionf inv{-t.x, -t.y, -t.z, t.w};
+    pose.orientation = QMul(inv, pose.orientation);
+    pose.position = QRotate(inv, pose.position);
+    return pose;
+}
+
+// on the render thread: what the eyes and the gun are drawn relative to (g_used_*)
+XrPosef RelativeToCamera(const XrPosef& pose) {
+    return g_used_on ? RelativeTo(pose, g_used_yaw, g_used_pitch) : pose;
+}
+
+void PoseMatrix(const XrPosef& pose, bool left_handed, float m[16]);
+
+// from the gun at rest in front of the camera to the hand (in the camera's turn): its grip to the origin, then
+// into the hand's pose
+void HandFromRest(const XrPosef& hand_in_camera, bool left_handed, float g[16]) {
+    const float s = left_handed ? 1.0f : -1.0f;
+    float to_grip[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -kGunAnchor[0], -kGunAnchor[1], -s * kGunAnchor[2], 1};
+    float hand[16];
+    PoseMatrix(hand_in_camera, left_handed, hand);
+    for (int r = 0; r < 4; r++)
+        for (int c = 0; c < 4; c++)
+            g[r * 4 + c] = to_grip[r * 4] * hand[c] + to_grip[r * 4 + 1] * hand[4 + c] +
+                           to_grip[r * 4 + 2] * hand[8 + c] + to_grip[r * 4 + 3] * hand[12 + c];
+}
+
+// a pose's own matrix (its space into the parent's), Direct3D row vectors: EyeMatrix's inverse
+void PoseMatrix(const XrPosef& pose, bool left_handed, float m[16]) {
+    float r[3][3];
+    Rotation(pose.orientation, r);
+    const float s[3] = {1, 1, left_handed ? -1.0f : 1.0f};
+    const float p[3] = {pose.position.x, pose.position.y, pose.position.z};
+    for (int row = 0; row < 3; row++) {
+        for (int col = 0; col < 3; col++) m[row * 4 + col] = s[row] * r[col][row] * s[col];
+        m[row * 4 + 3] = 0;
+    }
+    for (int col = 0; col < 3; col++) m[12 + col] = s[col] * p[col];
+    m[15] = 1;
 }
 
 }  // namespace
@@ -375,13 +453,21 @@ bool InPlay() { return g_in_play; }
 
 bool StereoFrame() { return g_stereo && g_frame.kind == Frame::kEye; }
 
-bool HeadAim(float& yaw, float& pitch) {
-    if (!g_in_play || !g_head) return false;
+bool Aim(float& yaw, float& pitch) {
+    if (!g_in_play || !g_head || !g_hand_space) return false;
     XrTime t = g_latest_time.load();
     if (!t) return false;
-    // where the head will be as the frame is seen: some frames on, as the game's frame waits its turn to draw
+    // where the head and the hand will be as the frame is seen: some frames on, as the game's frame waits its turn
+    // to draw. The camera turns with the head (so the game culls what the eyes see); the hand is kept for the gun's
+    // effects and the shots (HandDirection)
+    XrTime when = t + 2 * g_period;
+    XrSpaceLocation hand{XR_TYPE_SPACE_LOCATION};
+    g_aim_ok = xrLocateSpace(g_hand_space, g_local, when, &hand) == XR_SUCCESS &&
+               (hand.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) &&
+               (hand.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT);
+    if (g_aim_ok) g_aim_pose = hand.pose;
     XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
-    if (xrLocateSpace(g_head, g_local, t + 2 * g_period, &loc) != XR_SUCCESS ||
+    if (xrLocateSpace(g_head, g_local, when, &loc) != XR_SUCCESS ||
         !(loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT))
         return false;
     XrVector3f f = QRotate(loc.pose.orientation, {0, 0, -1});
@@ -396,6 +482,66 @@ void DrawnHead(bool on, float yaw, float pitch) {
     g_used_yaw = yaw * kRad;
     g_used_pitch = -pitch * kRad;
     g_used_on = on;
+}
+
+void GunPass(bool on) { g_gun_pass = on; }
+
+bool GunMatrix(bool left_handed, float g[16]) {
+    if (!g_gun_pass || !StereoFrame() || !g_draw_hand_ok) return false;
+    HandFromRest(RelativeToCamera(g_draw_hand), left_handed, g);
+    return true;
+}
+
+void AimUsed(float yaw, float pitch) {
+    constexpr float kRad = 0.017453293f;
+    g_aim_used[0] = yaw * kRad;
+    g_aim_used[1] = -pitch * kRad;
+}
+
+bool HandAngles(float& yaw, float& pitch) {
+    if (!g_in_play || !g_aim_ok) return false;
+    XrVector3f f = QRotate(g_aim_pose.orientation, {0, 0, -1});
+    constexpr float kDeg = 57.29578f;
+    yaw = std::atan2(-f.x, -f.z) * kDeg;
+    pitch = -std::asin(std::clamp(f.y, -1.0f, 1.0f)) * kDeg;
+    return true;
+}
+
+bool HandBasis(float rows[3][3]) {
+    if (!g_in_play || !g_aim_ok) return false;
+    // the hand's axes in the camera's space, Direct3D's (x right, y up, z ahead): OpenXR's z turned about
+    XrPosef rel = RelativeTo(g_aim_pose, g_aim_used[0], g_aim_used[1]);
+    const XrVector3f axes[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, -1}};
+    for (int r = 0; r < 3; r++) {
+        XrVector3f v = QRotate(rel.orientation, axes[r]);
+        rows[r][0] = v.x;
+        rows[r][1] = v.y;
+        rows[r][2] = -v.z;
+    }
+    return true;
+}
+
+bool GunWorld(const float* view, float w[16]) {
+    if (!g_in_play || !g_aim_ok) return false;
+    float g[16], inv[16], t[16];
+    HandFromRest(RelativeTo(g_aim_pose, g_aim_used[0], g_aim_used[1]), true, g);
+    // the view's inverse: a turn and a move, so its transpose and the move turned back
+    for (int r = 0; r < 3; r++) {
+        for (int c = 0; c < 3; c++) inv[r * 4 + c] = view[c * 4 + r];
+        inv[r * 4 + 3] = 0;
+    }
+    for (int c = 0; c < 3; c++)
+        inv[12 + c] = -(view[12] * inv[c] + view[13] * inv[4 + c] + view[14] * inv[8 + c]);
+    inv[15] = 1;
+    auto mul = [](const float* x, const float* y, float* o) {
+        for (int r = 0; r < 4; r++)
+            for (int c = 0; c < 4; c++)
+                o[r * 4 + c] = x[r * 4] * y[c] + x[r * 4 + 1] * y[4 + c] + x[r * 4 + 2] * y[8 + c] +
+                               x[r * 4 + 3] * y[12 + c];
+    };
+    mul(view, g, t);
+    mul(t, inv, w);
+    return true;
 }
 
 bool EyeTangents(float& l, float& r, float& u, float& d) {
@@ -422,17 +568,7 @@ bool EyeCamera(const float* p, float eye[16], float proj[16]) {
     if (!(n > 0) || !(f > n)) return false;
     // head aim: the game camera already turned with the head (yaw, pitch); the eye is taken relative to that turn,
     // leaving it its offset, the roll and what the head moved since
-    XrPosef pose = g_draw.pose;
-    if (g_used_on) {
-        float hy = g_used_yaw * 0.5f, hp = g_used_pitch * 0.5f;
-        // the turn: yaw about y, then pitch about x; inverse by its conjugate
-        XrQuaternionf qy{0, std::sin(hy), 0, std::cos(hy)}, qx{std::sin(hp), 0, 0, std::cos(hp)};
-        XrQuaternionf t = QMul(qy, qx);
-        XrQuaternionf inv{-t.x, -t.y, -t.z, t.w};
-        pose.orientation = QMul(inv, pose.orientation);
-        pose.position = QRotate(inv, pose.position);
-    }
-    EyeMatrix(pose, left, eye);
+    EyeMatrix(RelativeToCamera(g_draw.pose), left, eye);
     float l = std::tan(g_draw.fov.angleLeft), r = std::tan(g_draw.fov.angleRight);
     float u = std::tan(g_draw.fov.angleUp), dn = std::tan(g_draw.fov.angleDown);
     std::memset(proj, 0, 16 * sizeof(float));
@@ -563,8 +699,12 @@ void SyncInput() {
     bool menu = Bool(kMenu), grip = Float(kGripL) > 0.5f;
     if (menu && !grip) p.buttons |= 1 << 4;
     if (menu && grip) p.buttons |= 1 << 5;
-    if (Bool(kThumbL)) p.buttons |= 1 << 6;
-    if (Bool(kThumbR)) p.buttons |= 1 << 7;
+    // both thumbsticks clicked together: the settings panel (cheats, weapons), which the keyboard has on F10
+    bool both = Bool(kThumbL) && Bool(kThumbR);
+    if (both && !g_panel_combo) app::ToggleMenu();
+    g_panel_combo = both;
+    if (Bool(kThumbL) && !both) p.buttons |= 1 << 6;
+    if (Bool(kThumbR) && !both) p.buttons |= 1 << 7;
     std::lock_guard lock(g_input_lock);
     g_pad = p;
 }
@@ -638,6 +778,10 @@ bool StartSession(VkInstance instance, VkPhysicalDevice pd, VkDevice dev, uint32
     // the head, for head aim (HeadAim)
     rs.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
     if (!Check(xrCreateReferenceSpace(g_session, &rs, &g_head), "xrCreateReferenceSpace view")) return false;
+    XrActionSpaceCreateInfo as{XR_TYPE_ACTION_SPACE_CREATE_INFO};
+    as.action = g_act[kHandPose];
+    as.poseInActionSpace.orientation.w = 1;
+    if (!Check(xrCreateActionSpace(g_session, &as, &g_hand_space), "xrCreateActionSpace")) return false;
     return CreateScreen();
 }
 
@@ -754,7 +898,8 @@ void EndFrame() {
 void Merge(int port, input::Pad& p) {
     if (port != 0) return;
     std::lock_guard lock(g_input_lock);
-    if (!g_focused) return;
+    // the panel open: the controllers are its (UiPad), not the game's
+    if (!g_focused || app::MenuOpen()) return;
     const input::Pad& x = g_pad;
     p.connected = true;
     p.buttons |= x.buttons;
@@ -764,8 +909,34 @@ void Merge(int port, input::Pad& p) {
     further(p.ly, x.ly);
     further(p.rx, x.rx);
     further(p.ry, x.ry);
-    // in play the head looks up and down, not the stick: a pitched camera under a level head tilts the world
-    if (g_in_play) p.ry = 0;
+    // the right stick. In play the head looks around, so the stick snaps the body round (left, right) and is the
+    // dpad (up, down; left and right with the left grip held); a pitched camera under a level head would tilt the
+    // world, a smooth turn sicken. In the menus it is the whole dpad
+    float sx = x.rx / 32767.0f, sy = x.ry / 32767.0f;
+    bool across = std::fabs(sx) > std::fabs(sy);  // the stick's main direction only, as a dpad
+    bool up = !across && sy > kDpadAt, down = !across && sy < -kDpadAt;
+    bool left = across && sx < -kDpadAt, right = across && sx > kDpadAt;
+    if (g_in_play) {
+        bool grip = x.analog[5] > 0x80;
+        if (!grip && !g_snap_held && across && std::fabs(sx) > kSnapAt) {
+            // yaw is positive left
+            g_snap.store(g_snap.load() + (sx > 0 ? -kSnapDegrees : kSnapDegrees));
+            g_snap_held = true;
+        }
+        if (std::fabs(sx) < kSnapRelease) g_snap_held = false;
+        if (!grip) left = right = false;
+        p.rx = p.ry = 0;
+    }
+    p.buttons |= (up ? 1 : 0) | (down ? 2 : 0) | (left ? 4 : 0) | (right ? 8 : 0);
+}
+
+float TakeSnap() { return g_snap.exchange(0.0f); }
+
+bool UiPad(input::Pad& out) {
+    std::lock_guard lock(g_input_lock);
+    if (!g_focused) return false;
+    out = g_pad;
+    return true;
 }
 
 void Rumble(int port, uint16_t left, uint16_t right) {
@@ -796,8 +967,16 @@ void EndFrame() {}
 bool StereoFrame() { return false; }
 bool EyeCamera(const float*, float*, float*) { return false; }
 bool EyeTangents(float&, float&, float&, float&) { return false; }
-bool HeadAim(float&, float&) { return false; }
+bool Aim(float&, float&) { return false; }
+void GunPass(bool) {}
+bool GunMatrix(bool, float*) { return false; }
+void AimUsed(float, float) {}
+bool GunWorld(const float*, float*) { return false; }
+bool HandAngles(float&, float&) { return false; }
+bool HandBasis(float (*)[3]) { return false; }
 void DrawnHead(bool, float, float) {}
+float TakeSnap() { return 0; }
+bool UiPad(input::Pad&) { return false; }
 bool InPlay() { return false; }
 void Merge(int, input::Pad&) {}
 void Rumble(int, uint16_t, uint16_t) {}
