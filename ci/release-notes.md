@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/RanggaCasper/Black-Android/main/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="96" alt="Black">
+  <img src="https://raw.githubusercontent.com/Bassquake/Black-Android-VR/main/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="96" alt="Black">
 </p>
 
 <h1 align="center">Black for Android {{VERSION}}</h1>
@@ -23,7 +23,7 @@
 
 | File | Size | SHA-256 |
 | --- | --- | --- |
-| [`{{APK}}`](https://github.com/RanggaCasper/Black-Android/releases/download/{{TAG}}/{{APK}}) | {{SIZE}} | `{{SHA256}}` |
+| [`{{APK}}`](https://github.com/Bassquake/Black-Android-VR/releases/download/{{TAG}}/{{APK}}) | {{SIZE}} | `{{SHA256}}` |
 
 ## 🚀 Installation
 

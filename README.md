@@ -78,7 +78,7 @@ Building requires a Windows PC.
 
 ### 1. Clone the repository
 ```
-git clone https://github.com/RanggaCasper/Black-Android.git
+git clone https://github.com/Bassquake/Black-Android-VR.git
 ```
 
 ### 2. Add the game files
