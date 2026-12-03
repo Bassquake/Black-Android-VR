@@ -70,10 +70,29 @@ android {
         }
     }
 
-    // black-<versionName>-quest-arm64-v8a-<build type>.apk
+    // android: the flat app, in a window or a Quest panel. quest: immersive OpenXR, its own app beside the flat one
+    flavorDimensions = ["platform"]
+    productFlavors {
+        android {
+            dimension "platform"
+            externalNativeBuild { cmake { arguments "-DBLACK_VR=OFF" } }
+        }
+        quest {
+            dimension "platform"
+            applicationIdSuffix ".vr"
+            externalNativeBuild { cmake { arguments "-DBLACK_VR=ON" } }
+        }
+    }
+    // prefab: the OpenXR loader's headers and library. BuildConfig.FLAVOR: the update check takes its flavor's APK
+    buildFeatures {
+        prefab true
+        buildConfig true
+    }
+
+    // black-<versionName>-<flavor>-arm64-v8a-<build type>.apk
     applicationVariants.all { variant ->
         variant.outputs.all {
-            outputFileName = "black-${variant.versionName}-quest-arm64-v8a-${variant.buildType.name}.apk"
+            outputFileName = "black-${variant.versionName}-${variant.flavorName}-arm64-v8a-${variant.buildType.name}.apk"
         }
     }
 
@@ -99,4 +118,20 @@ android {
             useLegacyPackaging false
         }
     }
+}
+
+dependencies {
+    // the Khronos loader, which Quest takes from 1.0.34
+    questImplementation "org.khronos.openxr:openxr_loader_for_android:1.1.65"
+}
+
+// both flavors' APKs in one folder, apk/release, as build.bat and the release workflow pick them up
+def releaseApks = layout.buildDirectory.dir("outputs/apk/release")
+["android", "quest"].each { flavor ->
+    def name = flavor.capitalize()
+    def collect = tasks.register("collect${name}ReleaseApk", Copy) {
+        from(layout.buildDirectory.dir("outputs/apk/${flavor}/release")) { include "*.apk" }
+        into releaseApks
+    }
+    tasks.matching { it.name == "assemble${name}Release" }.configureEach { finalizedBy collect }
 }

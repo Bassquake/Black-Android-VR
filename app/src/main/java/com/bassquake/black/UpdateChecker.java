@@ -108,10 +108,13 @@ final class UpdateChecker {
             r.name = j.optString("name", r.tag);
             if (r.name.isEmpty()) r.name = r.tag;
             r.page = j.optString("html_url", "https://github.com/" + REPO + "/releases/latest");
+            // a release has an APK for each flavor: the quest one's name says quest, the flat one's does not
+            boolean quest = "quest".equals(BuildConfig.FLAVOR);
             JSONArray assets = j.optJSONArray("assets");
             for (int i = 0; assets != null && i < assets.length(); i++) {
                 JSONObject a = assets.getJSONObject(i);
-                if (a.optString("name").toLowerCase().endsWith(".apk")) {
+                String name = a.optString("name").toLowerCase();
+                if (name.endsWith(".apk") && name.contains("quest") == quest) {
                     r.apk = a.optString("browser_download_url", null);
                     break;
                 }

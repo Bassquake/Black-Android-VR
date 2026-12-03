@@ -31,6 +31,7 @@
 #include "host.h"
 #include "image_symbols.h"
 #include "kernel/kernel.h"
+#include "xr.h"
 
 namespace {
 
@@ -81,6 +82,8 @@ void SetForeground(bool on) {
 
 // SDL's display mode in landscape: the window is not up yet when the settings load
 app::Mode ScreenMode() {
+    // the headset's screen in the room, not the activity's window, which the headset never shows
+    if (xr::kEnabled) return {xr::kScreenWidth, xr::kScreenHeight};
     if (g_window) {
         int w = 0, h = 0;
         host::WindowPixels(w, h);

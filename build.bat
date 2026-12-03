@@ -75,15 +75,19 @@ rem GRADLE_ARGS: more for Gradle, as the release workflow's -PversionCode and -P
 rem full path: cmd skips the current folder when NoDefaultCurrentDirectoryInExePath is set
 call "%~dp0gradlew.bat" assembleRelease %GRADLE_ARGS% || goto :fail
 
-rem the name carries the version: black-<versionName>-quest-arm64-v8a-release.apk
+rem the names carry the version: black-<versionName>-android-... (phones) and -quest-... (the headset, OpenXR)
 set "APK="
-for %%a in (app\build\outputs\apk\release\black-*-quest-arm64-v8a-release.apk) do set "APK=%%a"
+set "QUEST_APK="
+for %%a in (app\build\outputs\apk\release\black-*-android-arm64-v8a-release.apk) do set "APK=%%a"
+for %%a in (app\build\outputs\apk\release\black-*-quest-arm64-v8a-release.apk) do set "QUEST_APK=%%a"
 echo.
 echo   %GAME_TITLE% for Android built.
 echo   %APK%
+echo   %QUEST_APK%
 echo.
 echo   Install it with: adb install -r %APK%
-echo   Then copy the game files to the phone, see README.md.
+echo   or on a Quest:   adb install -r %QUEST_APK%
+echo   Then copy the game files to the device, see README.md.
 echo.
 if not defined CI pause
 exit /b 0

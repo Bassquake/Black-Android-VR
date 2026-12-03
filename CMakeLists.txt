@@ -109,5 +109,12 @@ set_source_files_properties(${NATIVE}/game_files.cpp PROPERTIES
     OBJECT_DEPENDS ${GAME}/common/europe.patch)
 target_link_libraries(main PRIVATE SDL3::SDL3 tomlplusplus::tomlplusplus glslang glslang-default-resource-limits
                       vulkan android log)
+# the quest flavor: OpenXR, the Khronos loader from Gradle's prefab, the headset drawn instead of the window
+option(BLACK_VR "build the immersive OpenXR app" OFF)
+if(BLACK_VR)
+    find_package(OpenXR REQUIRED CONFIG)
+    target_link_libraries(main PRIVATE OpenXR::openxr_loader)
+    target_compile_definitions(main PRIVATE BLACK_VR=1)
+endif()
 # 16 KB pages, as Android 15 devices may have
 target_link_options(main PRIVATE -Wl,-z,max-page-size=16384)

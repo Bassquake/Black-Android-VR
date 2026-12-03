@@ -37,6 +37,7 @@
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 #include "vk_shader.h"
+#include "xr.h"
 
 namespace gpu {
 
@@ -1045,6 +1046,7 @@ private:
     bool CreateDevice();
     bool CreateSwapchain();
     void DestroySwapchain();
+    bool CreateXrScreen();  // the headset's screen as the swap chain's images
     bool CreateLayouts();
     bool CreateFrames();
     bool CreateFixedImages();
@@ -1245,9 +1247,17 @@ bool VulkanBackend::Init(uint32_t width, uint32_t height) {
     guest_w_ = width;
     guest_h_ = height;
     vkshader::Init(app::ExeDir() / "shadercache");
-    if (!CreateInstance() || !CreateSurface() || !PickDevice() || !CreateDevice()) return false;
+    // the headset: no window surface, OpenXR's screen instead of the swap chain
+    if (xr::kEnabled) {
+        if (!CreateInstance() || !PickDevice() || !CreateDevice() || !xr::StartSession(instance_, pd_, dev_, qfam_))
+            return false;
+    } else if (!CreateInstance() || !CreateSurface() || !PickDevice() || !CreateDevice()) {
+        return false;
+    }
     alloc_.Init(pd_, dev_);
-    if (!CreateLayouts() || !CreateFrames() || !CreateSwapchain() || !CreateFixedImages()) return false;
+    if (!CreateLayouts() || !CreateFrames() || !(xr::kEnabled ? CreateXrScreen() : CreateSwapchain()) ||
+        !CreateFixedImages())
+        return false;
     Begin();
     ui_ = InitUi();
     scale_ = app::RenderScale(guest_h_);
@@ -1270,6 +1280,7 @@ bool VulkanBackend::CreateInstance() {
     ci.pApplicationInfo = &ai;
     ci.enabledExtensionCount = uint32_t(exts.size());
     ci.ppEnabledExtensionNames = exts.data();
+    if (xr::kEnabled) return xr::CreateInstance(ci, instance_);  // OpenXR adds what its runtime needs
     VK_CHECK(vkCreateInstance(&ci, nullptr, &instance_));
     return true;
 }
@@ -1305,6 +1316,11 @@ bool VulkanBackend::PickDevice() {
     vkEnumeratePhysicalDevices(instance_, &n, nullptr);
     std::vector<VkPhysicalDevice> pds(n);
     vkEnumeratePhysicalDevices(instance_, &n, pds.data());
+    // the headset's GPU is the one OpenXR names
+    if (xr::kEnabled) {
+        VkPhysicalDevice want = xr::PhysicalDevice(instance_);
+        pds.assign(want ? 1 : 0, want);
+    }
     // rejections are reported, not warned: release logs drop warnings and these are what a bug report needs
     if (pds.empty()) LOGE("vulkan: the driver lists no GPU");
     for (VkPhysicalDevice pd : pds) {
@@ -1332,8 +1348,9 @@ bool VulkanBackend::PickDevice() {
         std::vector<VkQueueFamilyProperties> qs(qn);
         vkGetPhysicalDeviceQueueFamilyProperties(pd, &qn, qs.data());
         for (uint32_t q = 0; q < qn; q++) {
-            VkBool32 present = VK_FALSE;
-            vkGetPhysicalDeviceSurfaceSupportKHR(pd, q, surface_, &present);
+            // OpenXR presents from the graphics queue itself: no window to ask about
+            VkBool32 present = xr::kEnabled ? VK_TRUE : VK_FALSE;
+            if (!xr::kEnabled) vkGetPhysicalDeviceSurfaceSupportKHR(pd, q, surface_, &present);
             if (!(qs[q].queueFlags & VK_QUEUE_GRAPHICS_BIT) || !present) continue;
             pd_ = pd;
             props_ = p;
@@ -1399,7 +1416,11 @@ bool VulkanBackend::CreateDevice() {
     ci.pQueueCreateInfos = &qi;
     ci.enabledExtensionCount = uint32_t(dev_exts_.size());
     ci.ppEnabledExtensionNames = dev_exts_.data();
-    VK_CHECK(vkCreateDevice(pd_, &ci, nullptr, &dev_));
+    if (xr::kEnabled) {
+        if (!xr::CreateDevice(pd_, ci, dev_)) return false;
+    } else {
+        VK_CHECK(vkCreateDevice(pd_, &ci, nullptr, &dev_));
+    }
     vkGetDeviceQueue(dev_, qfam_, 0, &queue_);
     bool core13 = api_ >= VK_API_VERSION_1_3, core12 = api_ >= VK_API_VERSION_1_2;
     begin_rendering_ = reinterpret_cast<PFN_vkCmdBeginRenderingKHR>(
@@ -1543,6 +1564,27 @@ void VulkanBackend::DestroySwapchain() {
     swap_images_.clear();
     vkDestroySwapchainKHR(dev_, swap_, nullptr);
     swap_ = VK_NULL_HANDLE;
+}
+
+// OpenXR's swapchain stands in for the window's: the frame and the menus are drawn into its images the same way,
+// which are left for the compositor in the colour attachment layout instead of the present layout
+bool VulkanBackend::CreateXrScreen() {
+    swap_fmt_ = xr::ScreenFormat();
+    swap_extent_ = {xr::kScreenWidth, xr::kScreenHeight};
+    for (uint32_t i = 0; i < xr::ScreenImageCount(); i++) {
+        VkImage im = xr::ScreenImage(i);
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = im;
+        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        vi.format = swap_fmt_;
+        vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        VkImageView v = VK_NULL_HANDLE;
+        VK_CHECK(vkCreateImageView(dev_, &vi, nullptr, &v));
+        swap_images_.push_back(im);
+        swap_views_.push_back(v);
+    }
+    LOGI("vulkan: headset screen %ux%u, %zu images", swap_extent_.width, swap_extent_.height, swap_images_.size());
+    return !swap_images_.empty();
 }
 
 bool VulkanBackend::CreateLayouts() {
@@ -3248,7 +3290,8 @@ void VulkanBackend::DrawFrame(Target* t, uint32_t index) {
     b.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
     b.dstAccessMask = 0;
     b.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    b.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    // OpenXR takes its images back in the colour attachment layout
+    b.newLayout = xr::kEnabled ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
     vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0,
                          nullptr, 0, nullptr, 1, &b);
 }
@@ -3358,14 +3401,17 @@ void VulkanBackend::Present(const Surface& front) {
     if (ramp_dirty_) UploadGammaRamp();
     if (!skin_tried_) UploadSkin();
     uint32_t index = 0;
-    bool shown = AcquireImage(index);
+    bool shown = xr::kEnabled ? xr::BeginFrame(index) : AcquireImage(index);
     if (shown) {
         present_index_ = index;
         DrawFrame(t, index);
     }
-    Submit(false, shown);
+    // the headset's frame waits on no semaphore: OpenXR takes the image back once the submit is on the queue
+    Submit(false, shown && !xr::kEnabled);
     present_value_[presents_ % (kFrames + 1)].store(value_);
-    if (shown) {
+    if (xr::kEnabled) {
+        xr::EndFrame();
+    } else if (shown) {
         VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
         pi.waitSemaphoreCount = 1;
         pi.pWaitSemaphores = &swap_done_[index];

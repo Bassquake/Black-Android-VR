@@ -82,14 +82,19 @@ jobs:
         shell: cmd
         run: call build.bat
 
-      - name: Name the APK
+      # the flat app keeps its old name; the headset's says quest, which the app's update check looks for
+      - name: Name the APKs
         shell: bash
-        run: mv app/build/outputs/apk/release/black-*-quest-arm64-v8a-release.apk "Black-${{ steps.version.outputs.name }}.apk"
+        run: |
+          mv app/build/outputs/apk/release/black-*-android-arm64-v8a-release.apk "Black-${{ steps.version.outputs.name }}.apk"
+          mv app/build/outputs/apk/release/black-*-quest-arm64-v8a-release.apk "Black-${{ steps.version.outputs.name }}-quest.apk"
 
       - uses: actions/upload-artifact@v5
         with:
           name: Black-${{ steps.version.outputs.name }}
-          path: Black-${{ steps.version.outputs.name }}.apk
+          path: |
+            Black-${{ steps.version.outputs.name }}.apk
+            Black-${{ steps.version.outputs.name }}-quest.apk
           if-no-files-found: error
 
       - name: Release notes
@@ -114,6 +119,8 @@ jobs:
         with:
           name: Black for Android ${{ github.ref_name }}
           body_path: ${{ runner.temp }}/release-notes.md
-          files: Black-${{ steps.version.outputs.name }}.apk
+          files: |
+            Black-${{ steps.version.outputs.name }}.apk
+            Black-${{ steps.version.outputs.name }}-quest.apk
           generate_release_notes: true
           make_latest: true
