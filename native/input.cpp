@@ -157,7 +157,7 @@ void ShapeSticks(Pad& p) {
 }  // namespace
 
 // BlackActivity: the loose controller's buttons, sticks and triggers, and its letting go when the app loses the focus
-extern "C" JNIEXPORT void JNICALL Java_com_racas_black_BlackActivity_nativeLooseKey(JNIEnv*, jclass, jint code,
+extern "C" JNIEXPORT void JNICALL Java_com_bassquake_black_BlackActivity_nativeLooseKey(JNIEnv*, jclass, jint code,
                                                                                      jboolean down) {
     int bit, analog;
     LooseKey(code, bit, analog);
@@ -168,7 +168,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_racas_black_BlackActivity_nativeLoose
     if (analog >= 0) g_loose.analog[analog] = down ? 0xFF : 0;
 }
 
-extern "C" JNIEXPORT void JNICALL Java_com_racas_black_BlackActivity_nativeLooseAxes(JNIEnv*, jclass, jfloat lx,
+extern "C" JNIEXPORT void JNICALL Java_com_bassquake_black_BlackActivity_nativeLooseAxes(JNIEnv*, jclass, jfloat lx,
                                                                                       jfloat ly, jfloat rx, jfloat ry,
                                                                                       jfloat lt, jfloat rt, jfloat hx,
                                                                                       jfloat hy) {
@@ -178,7 +178,7 @@ extern "C" JNIEXPORT void JNICALL Java_com_racas_black_BlackActivity_nativeLoose
     g_loose.lt = lt, g_loose.rt = rt, g_loose.hx = hx, g_loose.hy = hy;
 }
 
-extern "C" JNIEXPORT void JNICALL Java_com_racas_black_BlackActivity_nativeLooseRelease(JNIEnv*, jclass) {
+extern "C" JNIEXPORT void JNICALL Java_com_bassquake_black_BlackActivity_nativeLooseRelease(JNIEnv*, jclass) {
     std::lock_guard lock(g_loose_lock);
     bool seen = g_loose.seen;
     g_loose = {};

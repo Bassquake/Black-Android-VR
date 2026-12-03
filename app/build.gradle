@@ -17,12 +17,12 @@ tasks.register("fetchSDL") {
 preBuild.dependsOn "fetchSDL"
 
 android {
-    namespace "com.racas.black"
+    namespace "com.bassquake.black"
     compileSdk 34
     ndkVersion "28.2.13676358"
 
     defaultConfig {
-        applicationId "com.racas.black"
+        applicationId "com.bassquake.black"
         minSdk 29
         targetSdk 34
         // -PversionCode=<n> -PversionName=<name>: the release workflow sets them from the tag
@@ -67,6 +67,13 @@ android {
                     arguments "-DCMAKE_BUILD_TYPE=Release"
                 }
             }
+        }
+    }
+
+    // black-<versionName>-quest-arm64-v8a-<build type>.apk
+    applicationVariants.all { variant ->
+        variant.outputs.all {
+            outputFileName = "black-${variant.versionName}-quest-arm64-v8a-${variant.buildType.name}.apk"
         }
     }
 

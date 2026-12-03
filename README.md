@@ -19,9 +19,9 @@ The game's x86 code is statically recompiled ahead of time to C++ with [XboxXBE-
 2. Open **Black Android** and allow **all files access** when it asks (on Android 10, the **storage** permission).
 3. Copy the game into `/storage/emulated/0/Black`, or into a `Black` folder at the top of your SD card: the USA or Europe release, either as a disc image (`.iso`) or as `default.xbe` with its data folders. The app creates the folder on the phone's storage once access is allowed, and starts the game as soon as it finds the files.
 
-If you don't grant that access, `Android/data/com.racas.black/files/assets` works too.
+If you don't grant that access, `Android/data/com.bassquake.black/files/assets` works too.
 
-Settings (`black.toml`, `android.toml`, `layout.toml`), saves (`hdd`), logs and the shader cache are stored in `Android/data/com.racas.black/files`.
+Settings (`black.toml`, `android.toml`, `layout.toml`), saves (`hdd`), logs and the shader cache are stored in `Android/data/com.bassquake.black/files`.
 
 ## Features
 The settings are in the game's own options menu, each page under its own button: **Graphics**, **Touch Controls**, **General**, **Mouse and Keyboard** and **Cheats**. Within a page the settings are grouped under headings, and arrows above and below the list show there is more to scroll to; tap them to move the list one row. In the pause menu, the *Page* row switches between the pages. Android's back button opens the pause menu.
@@ -90,11 +90,11 @@ Put `default.xbe` from the USA release in `assets/`, or put the USA disc image (
 - [Python](https://www.python.org/), needed only to extract `default.xbe` from a disc image.
 
 ### 4. Build
-Run `build.bat`. It builds the recompiler, recompiles the xbe into `generated/game`, then builds `app/build/outputs/apk/release/app-release.apk` with Gradle. The first build compiles the whole game for arm64 and takes 30 to 90 minutes.
+Run `build.bat`. It builds the recompiler, recompiles the xbe into `generated/game`, then builds `app/build/outputs/apk/release/black-<version>-quest-arm64-v8a-release.apk` with Gradle. The first build compiles the whole game for arm64 and takes 30 to 90 minutes.
 
 Install the APK with:
 ```
-adb install -r app/build/outputs/apk/release/app-release.apk
+adb install -r app/build/outputs/apk/release/black-<version>-quest-arm64-v8a-release.apk
 ```
 
 ## Credits

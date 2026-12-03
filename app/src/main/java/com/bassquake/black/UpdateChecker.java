@@ -1,4 +1,4 @@
-package com.racas.black;
+package com.bassquake.black;
 
 import android.content.Context;
 import android.content.SharedPreferences;

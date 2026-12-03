@@ -1,4 +1,4 @@
-package com.racas.black;
+package com.bassquake.black;
 
 import android.Manifest;
 import android.app.AlertDialog;

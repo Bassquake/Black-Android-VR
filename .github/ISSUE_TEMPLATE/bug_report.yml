@@ -103,14 +103,14 @@ body:
     attributes:
       label: Log
       description: |
-        Attach the newest file from `Android/data/com.racas.black/files/logs` (drag it here), or paste its contents.
+        Attach the newest file from `Android/data/com.bassquake.black/files/logs` (drag it here), or paste its contents.
       render: text
 
   - type: textarea
     id: settings
     attributes:
       label: Settings
-      description: Paste `black.toml` from `Android/data/com.racas.black/files` if you changed any settings.
+      description: Paste `black.toml` from `Android/data/com.bassquake.black/files` if you changed any settings.
       render: toml
 
   - type: textarea

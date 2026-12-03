@@ -84,7 +84,7 @@ jobs:
 
       - name: Name the APK
         shell: bash
-        run: mv app/build/outputs/apk/release/app-release.apk "Black-${{ steps.version.outputs.name }}.apk"
+        run: mv app/build/outputs/apk/release/black-*-quest-arm64-v8a-release.apk "Black-${{ steps.version.outputs.name }}.apk"
 
       - uses: actions/upload-artifact@v5
         with:
