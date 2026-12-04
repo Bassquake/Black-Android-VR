@@ -3046,6 +3046,26 @@ bool VulkanBackend::GlowComposite(const State& s, const DrawTextures& stages) co
     return false;
 }
 
+// a first person gun's bones: three rows each from D3D c-33 (hardware 63). The rounds a reload takes wait on their own
+// bones under the gun, out of a screen's sight but in the headset's with the gun in the hand: by the gun's index
+// count, its bones that hold them (found by hiding bones one by one), not drawn, all their vertices at one point
+constexpr int kFirstBone = 63;
+constexpr int kBoneRows = 3;
+struct ParkedRounds {
+    uint32_t indices;
+    int first, last;
+};
+constexpr ParkedRounds kParkedRounds[] = {
+    {5156, 37, 37},  // SPAS 12: the shell
+    {8190, 2, 8},    // magnum: the speedloader and its six
+};
+
+static const ParkedRounds* RoundsOf(uint32_t indices) {
+    for (const auto& r : kParkedRounds)
+        if (r.indices == indices) return &r;
+    return nullptr;
+}
+
 void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) {
     if (DepthCopy(s)) return;
     Assembled& a = asm_;
@@ -3086,6 +3106,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     GuestExtent size;
     SurfaceSize(draw_rt_ ? s.rt : s.zs, size.w, size.h);
     DrawConstants c{};
+    const ParkedRounds* rounds = nullptr;  // the headset: a gun's parked rounds
     FillSurfaceConstants(s, size, c);
     FillFogConstants(s, c);
     FillCombinerConstants(s, c);
@@ -3162,6 +3183,8 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
                     // the arms stay with the gun, not the player's hands: not drawn (all their vertices to w 0,
                     // which clipping drops)
                     if (arms) std::memset(t0, 0, sizeof(t0));
+                    // the rounds a reload takes, parked by the gun: not drawn
+                    if (!arms) rounds = RoundsOf(count);
                     gun_index_++;
                 }
                 MatMul(t0, eye, t1);
@@ -3202,7 +3225,15 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     } else if (xr::StereoFrame()) {
         CountDraw(draw_rt_, 3);  // drawn in screen space
     }
-    Alloc vc = Constants(s.vsc.data(), sizeof(s.vsc));
+    Alloc vc;
+    if (rounds) {
+        auto vsc = s.vsc;
+        for (int r = kFirstBone + rounds->first * kBoneRows; r < kFirstBone + (rounds->last + 1) * kBoneRows; r++)
+            vsc[r] = {0, 0, 0, 0};
+        vc = Constants(vsc.data(), sizeof(vsc));
+    } else {
+        vc = Constants(s.vsc.data(), sizeof(s.vsc));
+    }
     Alloc dc = Constants(&c, sizeof(c));
     VkBuffer vbufs[16];
     VkDeviceSize voffs[16];
