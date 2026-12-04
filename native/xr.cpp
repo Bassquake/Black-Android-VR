@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "common/menu.h"
+#include "common/options.h"
 #include "core/input.h"
 #include "core/log.h"
 #include "host.h"
@@ -47,6 +48,8 @@ std::vector<XrSwapchainImageVulkan2KHR> g_images;
 XrSwapchain g_eye_chain[2] = {};
 std::vector<XrSwapchainImageVulkan2KHR> g_eye_images[2];
 VkExtent2D g_eye_extent{1440, 1584};  // Quest 2's, until the runtime says
+VkExtent2D g_eye_recommended{1440, 1584};
+uint32_t g_eye_percent = 100;
 
 XrSessionState g_state = XR_SESSION_STATE_UNKNOWN;
 bool g_running = false;  // between xrBeginSession and xrEndSession
@@ -308,7 +311,11 @@ bool CreateScreen() {
                "xrEnumerateViewConfigurationViews") ||
         views != 2)
         return false;
-    g_eye_extent = {vc[0].recommendedImageRectWidth, vc[0].recommendedImageRectHeight};
+    // HEADSET RESOLUTION: the recommended size scaled, within what the headset takes
+    g_eye_recommended = {vc[0].recommendedImageRectWidth, vc[0].recommendedImageRectHeight};
+    g_eye_percent = std::clamp(game::Opt().headset_resolution, kHeadsetPercentMin, kHeadsetPercentMax);
+    g_eye_extent = {std::min(g_eye_recommended.width * g_eye_percent / 100, vc[0].maxImageRectWidth),
+                    std::min(g_eye_recommended.height * g_eye_percent / 100, vc[0].maxImageRectHeight)};
     ci.width = g_eye_extent.width;
     ci.height = g_eye_extent.height;
     for (int e = 0; e < 2; e++) {
@@ -320,7 +327,8 @@ bool CreateScreen() {
                    "xrEnumerateSwapchainImages (eye)"))
             return false;
     }
-    LOGR("xr: eyes %ux%u, %u images each", g_eye_extent.width, g_eye_extent.height, n);
+    LOGR("xr: eyes %ux%u (%u%% of %ux%u), %u images each", g_eye_extent.width, g_eye_extent.height, g_eye_percent,
+         g_eye_recommended.width, g_eye_recommended.height, n);
     return true;
 }
 
@@ -816,6 +824,11 @@ uint32_t ScreenImageCount() { return uint32_t(g_images.size()); }
 VkImage ScreenImage(uint32_t i) { return i < g_images.size() ? g_images[i].image : VK_NULL_HANDLE; }
 
 VkExtent2D EyeExtent() { return g_eye_extent; }
+void EyeSizes(uint32_t& recommended_w, uint32_t& recommended_h, uint32_t& percent) {
+    recommended_w = g_eye_recommended.width;
+    recommended_h = g_eye_recommended.height;
+    percent = g_eye_percent;
+}
 uint32_t EyeImageCount(int eye) { return uint32_t(g_eye_images[eye & 1].size()); }
 VkImage EyeImage(int eye, uint32_t i) {
     const auto& im = g_eye_images[eye & 1];
@@ -985,6 +998,10 @@ VkFormat ScreenFormat() { return VK_FORMAT_UNDEFINED; }
 uint32_t ScreenImageCount() { return 0; }
 VkImage ScreenImage(uint32_t) { return VK_NULL_HANDLE; }
 VkExtent2D EyeExtent() { return {}; }
+void EyeSizes(uint32_t& recommended_w, uint32_t& recommended_h, uint32_t& percent) {
+    recommended_w = recommended_h = 0;
+    percent = 100;
+}
 uint32_t EyeImageCount(int) { return 0; }
 VkImage EyeImage(int, uint32_t) { return VK_NULL_HANDLE; }
 void RenderSize(uint32_t& w, uint32_t& h) { w = h = 0; }

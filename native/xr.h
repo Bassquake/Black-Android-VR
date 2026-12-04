@@ -38,6 +38,11 @@ VkFormat ScreenFormat();
 uint32_t ScreenImageCount();
 VkImage ScreenImage(uint32_t i);
 VkExtent2D EyeExtent();
+// the eye images' size as the headset recommends it, and the percent of it this run made them (HEADSET RESOLUTION,
+// game::Options::headset_resolution, taken as the session starts)
+constexpr uint32_t kHeadsetPercentMin = 50;
+constexpr uint32_t kHeadsetPercentMax = 200;
+void EyeSizes(uint32_t& recommended_w, uint32_t& recommended_h, uint32_t& percent);
 uint32_t EyeImageCount(int eye);
 VkImage EyeImage(int eye, uint32_t i);
 

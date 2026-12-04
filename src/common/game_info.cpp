@@ -95,6 +95,7 @@ const app::GameInfo app::kGame = {
                 {"bloom", &game::Opt().bloom, nullptr},
                 {"fog", &game::Opt().fog, nullptr},
                 {"anti_aliasing", nullptr, &game::Opt().anti_aliasing},
+                {"headset_resolution", nullptr, &game::Opt().headset_resolution},
                 {"hdr", &game::Opt().hdr, nullptr},
                 {"fmv_scale", nullptr, &game::Opt().fmv_scale},
                 {"screen_filter", nullptr, &game::Opt().screen_filter},

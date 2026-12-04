@@ -1077,6 +1077,11 @@ private:
         size_t pool_at = 0;  // the descriptor pool sets come from
         std::unordered_map<uint64_t, VkDescriptorSet> sets;
         VkSemaphore acquire = VK_NULL_HANDLE;
+        // the GPU's time: a timestamp as each command buffer starts and as it is submitted, read once past
+        VkQueryPool queries = VK_NULL_HANDLE;
+        uint32_t queries_used = 0;
+        bool query_open = false;
+        double gpu_ms = 0;  // what its submits took so far, the frame's once it comes round again
     };
     struct Alloc {
         VkBuffer buf;
@@ -1391,6 +1396,15 @@ private:
     double fps_ = 0;
     std::chrono::steady_clock::time_point fps_t_ = std::chrono::steady_clock::now();
     uint64_t fps_n_ = 0;
+    // the frame rate and the GPU's time a frame, in the log every few seconds (LogPerf)
+    bool timing_ = false;
+    double ms_per_tick_ = 0;
+    uint64_t tick_mask_ = ~0ull;
+    double perf_gpu_sum_ = 0, perf_gpu_max_ = 0, perf_frame_max_ = 0;
+    uint32_t perf_gpu_n_ = 0, perf_frames_ = 0;
+    std::chrono::steady_clock::time_point perf_t_ = std::chrono::steady_clock::now(), present_t_ = perf_t_;
+    void CollectGpuTime(Frame& f);
+    void LogPerf();
 };
 
 #define VK_CHECK(x)                                                    \
@@ -1796,7 +1810,19 @@ bool VulkanBackend::CreateLayouts() {
     return true;
 }
 
+// the timestamps every command buffer of a frame writes, two each: more than the waits a frame makes
+constexpr uint32_t kTimestamps = 64;
+
 bool VulkanBackend::CreateFrames() {
+    uint32_t qn = 0;
+    vkGetPhysicalDeviceQueueFamilyProperties(pd_, &qn, nullptr);
+    std::vector<VkQueueFamilyProperties> qs(qn);
+    vkGetPhysicalDeviceQueueFamilyProperties(pd_, &qn, qs.data());
+    uint32_t bits = qfam_ < qn ? qs[qfam_].timestampValidBits : 0;
+    timing_ = bits > 0 && props_.limits.timestampPeriod > 0;
+    ms_per_tick_ = props_.limits.timestampPeriod / 1e6;
+    tick_mask_ = bits >= 64 ? ~0ull : (1ull << bits) - 1;
+    if (!timing_) LOGR("vulkan: no timestamps on this queue, the log shows no GPU time");
     VkSemaphoreTypeCreateInfoKHR ti{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO_KHR};
     ti.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE_KHR;
     VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &ti};
@@ -1817,6 +1843,12 @@ bool VulkanBackend::CreateFrames() {
             return false;
         VkSemaphoreCreateInfo bi{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         VK_CHECK(vkCreateSemaphore(dev_, &bi, nullptr, &f.acquire));
+        if (timing_) {
+            VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+            qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+            qi.queryCount = kTimestamps;
+            if (vkCreateQueryPool(dev_, &qi, nullptr, &f.queries) != VK_SUCCESS) timing_ = false;
+        }
     }
     return true;
 }
@@ -2004,6 +2036,22 @@ void VulkanBackend::Begin() {
     vkBeginCommandBuffer(Cb(), &bi);
     rendering_ = false;
     rend_color_ = rend_depth_ = nullptr;
+    Frame& f = CurrentFrame();
+    if (timing_ && f.queries) {
+        if (f.queries_used == 0) vkCmdResetQueryPool(f.cb, f.queries, 0, kTimestamps);
+        f.query_open = f.queries_used + 2 <= kTimestamps;
+        if (f.query_open) vkCmdWriteTimestamp(f.cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, f.queries, f.queries_used);
+    }
+}
+
+// called once the GPU is past the frame's submits: what they took, added to the frame's
+void VulkanBackend::CollectGpuTime(Frame& f) {
+    if (!timing_ || !f.queries || !f.queries_used) return;
+    uint64_t t[kTimestamps];
+    if (vkGetQueryPoolResults(dev_, f.queries, 0, f.queries_used, sizeof(uint64_t) * f.queries_used, t,
+                              sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+        for (uint32_t i = 0; i + 1 < f.queries_used; i += 2) f.gpu_ms += double((t[i + 1] - t[i]) & tick_mask_) * ms_per_tick_;
+    f.queries_used = 0;
 }
 
 uint64_t VulkanBackend::Completed() {
@@ -2066,6 +2114,7 @@ void VulkanBackend::WaitValue(uint64_t v) {
 // the frame's garbage freed and its pools reset, once the GPU is past it
 void VulkanBackend::ResetFrame(Frame& f) {
     WaitValue(f.value);
+    CollectGpuTime(f);
     for (Image& im : f.images) Destroy(im);
     for (Buffer& b : f.buffers) Destroy(b);
     f.images.clear();
@@ -2080,6 +2129,11 @@ void VulkanBackend::ResetFrame(Frame& f) {
 void VulkanBackend::Submit(bool wait, bool present) {
     EndRender();
     Frame& f = CurrentFrame();
+    if (f.query_open) {
+        vkCmdWriteTimestamp(f.cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, f.queries, f.queries_used + 1);
+        f.queries_used += 2;
+        f.query_open = false;
+    }
     vkEndCommandBuffer(f.cb);
     uint64_t signal = ++value_;
     // without the timeline only the present semaphore is signalled, and a fence tells when the GPU is past
@@ -3840,6 +3894,14 @@ void VulkanBackend::Present(const Surface& front) {
     frame_++;
     Frame& next = CurrentFrame();
     ResetFrame(next);
+    // the slot's last frame is done on the GPU: its time, and this frame's from the last present
+    if (timing_) {
+        perf_gpu_sum_ += next.gpu_ms;
+        perf_gpu_max_ = std::max(perf_gpu_max_, next.gpu_ms);
+        perf_gpu_n_++;
+        next.gpu_ms = 0;
+    }
+    LogPerf();
     vkResetCommandPool(dev_, next.pool, 0);
     Begin();
     ReleaseOldTextures();
@@ -3854,6 +3916,30 @@ void VulkanBackend::Present(const Surface& front) {
     if (presents_ % 600 == 0) SavePipelineCache();
     dynres::Frame();
     ApplySettings();
+}
+
+// every 2 seconds: the frame rate, the longest frame, the GPU's time a frame and what it draws
+void VulkanBackend::LogPerf() {
+    auto now = std::chrono::steady_clock::now();
+    perf_frame_max_ = std::max(perf_frame_max_, std::chrono::duration<double, std::milli>(now - present_t_).count());
+    present_t_ = now;
+    perf_frames_++;
+    double el = std::chrono::duration<double>(now - perf_t_).count();
+    if (el < 2.0) return;
+    uint32_t rw = uint32_t(guest_w_ * scale_), rh = uint32_t(guest_h_ * scale_);
+    VkExtent2D eye = xr::EyeExtent();
+    char gpu[64] = "no GPU time";
+    if (timing_ && perf_gpu_n_)
+        std::snprintf(gpu, sizeof(gpu), "GPU %.1f ms a frame (longest %.1f)", perf_gpu_sum_ / perf_gpu_n_,
+                      perf_gpu_max_);
+    char eyes[32] = "";
+    if (xr::kEnabled) std::snprintf(eyes, sizeof(eyes), ", eyes %ux%u", eye.width, eye.height);
+    LOGR("perf: %.1f fps (frame %.1f ms, longest %.1f), %s; render %ux%u (%u%%)%s", perf_frames_ / el,
+         1000.0 * el / perf_frames_, perf_frame_max_, gpu, rw, rh, dynres::Percent(), eyes);
+    perf_t_ = now;
+    perf_frames_ = 0;
+    perf_frame_max_ = perf_gpu_max_ = perf_gpu_sum_ = 0;
+    perf_gpu_n_ = 0;
 }
 
 // the slot is not reused before the caller's wait: the title runs at most one present ahead

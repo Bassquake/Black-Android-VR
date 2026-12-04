@@ -57,6 +57,15 @@ namespace dynres {
 uint32_t Percent();
 }  // namespace dynres
 
+#ifdef BLACK_VR
+// native/xr.cpp: the eye images' recommended size and the percent of it this run made them
+namespace xr {
+void EyeSizes(uint32_t& recommended_w, uint32_t& recommended_h, uint32_t& percent);
+}  // namespace xr
+constexpr uint32_t kHeadsetPercentMin = 50;  // as native/xr.h
+constexpr uint32_t kHeadsetPercentMax = 200;
+#endif
+
 // native/update.cpp: the activity asks GitHub for a newer release and says what it found
 namespace host {
 void CheckForUpdates();
@@ -250,7 +259,7 @@ enum RowId { kRenderResolution, kMaxFps, kVsync, kFpsCounter, kAniso, kReloadBlu
              kCheckUpdates, kTouchSensitivity, kLeftDeadzone, kRightDeadzone, kLeftSensitivity, kRightSensitivity,
              kScreenFilter, kGyroInvertX, kGyroInvertY, kUnlockLevels, kUnlockBlackOps, kTouchSkin, kCredit, kBloom,
              kFog, kAntiAliasing, kHdr, kEsp, kAimbot, kTouchStick, kDynamicRes, kDynamicTarget, kDynamicMin,
-             kDynamicMax, kDynamicHold, kAutoUpdate };
+             kDynamicMax, kDynamicHold, kAutoUpdate, kHeadsetResolution };
 
 using rows::Kind;
 using rows::Row;
@@ -259,6 +268,9 @@ using rows::Row;
 constexpr Row kGraphicsRows[] = {
     {Kind::Heading, -1, "DISPLAY"},
     {Kind::Value, kRenderResolution, "RENDER RESOLUTION"},
+#ifdef BLACK_VR
+    {Kind::Value, kHeadsetResolution, "HEADSET RESOLUTION"},
+#endif
     {Kind::Value, kFov, "FIELD OF VIEW"},
     {Kind::Value, kViewmodelFov, "VIEWMODEL FIELD OF VIEW"},
     {Kind::Value, kFmvScale, "FMV SCALE"},
@@ -426,8 +438,8 @@ void FovText(uint32_t fov, char (&text)[64]) {
     std::snprintf(text, sizeof(text), fov == kGameFov ? "%u (DEFAULT)" : "%u", fov);
 }
 
-// the dynamic resolution's frame rates to hold
-constexpr uint32_t kDynamicTargets[] = {30, 45, 60, 90, 120};
+// the dynamic resolution's frame rates to hold: 72 the Quest's own refresh
+constexpr uint32_t kDynamicTargets[] = {30, 45, 60, 72, 90, 120};
 
 // a resolution as percent of the screen's and its pixels
 void PercentText(uint32_t percent, char (&text)[64]) {
@@ -445,6 +457,20 @@ bool StepDisplayRow(int id, int step, Settings& s, char (&text)[64]) {
             PercentText(o.dynamic_resolution ? dynres::Percent() : s.render_percent, text);
             return true;
         }
+#ifdef BLACK_VR
+        case kHeadsetResolution: {
+            // the eye images, 50% to 200% of the headset's recommended size in steps of 10; they are made as the
+            // session starts, so a change shows after a restart
+            if (step)
+                o.headset_resolution = uint32_t(StepRange(int(o.headset_resolution), int(kHeadsetPercentMin),
+                                                          int(kHeadsetPercentMax), 10, step));
+            uint32_t w = 0, h = 0, running = 100;
+            xr::EyeSizes(w, h, running);
+            std::snprintf(text, sizeof(text), "%u%% (%ux%u)%s", o.headset_resolution, w * o.headset_resolution / 100,
+                          h * o.headset_resolution / 100, o.headset_resolution != running ? " RESTART" : "");
+            return true;
+        }
+#endif
         case kDynamicTarget:
             std::snprintf(text, sizeof(text), "%u FPS", kDynamicTargets[StepTable(kDynamicTargets, o.dynamic_target_fps, step)]);
             return true;
