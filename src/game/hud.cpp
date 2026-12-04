@@ -77,8 +77,10 @@ bool HandOnHud(float& dx, float& dy) {
     if (!xr::HandBasis(basis)) return false;
     const float* f = basis[2];  // ahead, the camera's space: x right, y up, z ahead
     if (f[2] < 0.1f) return false;
-    dx = f[0] / f[2] / xr::kHudTan * g_width / 2;
-    dy = -f[1] / f[2] / (xr::kHudTan * 0.75f) * g_height / 2;
+    // the eyes' zoom spreads the scene from the centre: where the hand points, with it
+    float zoom = xr::EyeZoom();
+    dx = zoom * f[0] / f[2] / xr::kHudTan * g_width / 2;
+    dy = -zoom * f[1] / f[2] / (xr::kHudTan * 0.75f) * g_height / 2;
     return true;
 }
 

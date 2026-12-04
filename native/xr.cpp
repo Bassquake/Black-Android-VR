@@ -596,6 +596,19 @@ bool EyeTangents(float& l, float& r, float& u, float& d) {
     return r > l && u > d;
 }
 
+// the eyes' zoom: half the game's, scopes' at most 2: enough to help the aim, little enough to keep the head's turn
+// near the world's
+constexpr float kZoomShare = 0.5f;
+constexpr float kZoomMost = 2.0f;
+std::atomic<float> g_eye_zoom{1.0f};
+
+void SetAimZoom(float game_zoom) {
+    float z = 1 + (std::max(game_zoom, 1.0f) - 1) * kZoomShare;
+    g_eye_zoom.store(std::min(z, kZoomMost), std::memory_order_relaxed);
+}
+
+float EyeZoom() { return g_eye_zoom.load(std::memory_order_relaxed); }
+
 bool EyeCamera(const float* p, float eye[16], float proj[16]) {
     // a perspective projection, either hand: w is z (left) or -z (right)
     float hand = p[11];
@@ -615,8 +628,10 @@ bool EyeCamera(const float* p, float eye[16], float proj[16]) {
     float l = std::tan(g_draw.fov.angleLeft), r = std::tan(g_draw.fov.angleRight);
     float u = std::tan(g_draw.fov.angleUp), dn = std::tan(g_draw.fov.angleDown);
     std::memset(proj, 0, 16 * sizeof(float));
-    proj[0] = 2 / (r - l);
-    proj[5] = 2 / (u - dn);
+    // the aim's zoom: the same image over a narrower view (the off-centre terms are ratios, unchanged)
+    float zoom = EyeZoom();
+    proj[0] = zoom * 2 / (r - l);
+    proj[5] = zoom * 2 / (u - dn);
     // the off-centre terms take w's sign: x' = x * 2 / (r - l) - w * (r + l) / (r - l)
     proj[8] = hand * -(r + l) / (r - l);
     proj[9] = hand * -(u + dn) / (u - dn);
@@ -1018,6 +1033,8 @@ Frame BeginFrame() { return {}; }
 void EndFrame() {}
 bool StereoFrame() { return false; }
 bool EyeCamera(const float*, float*, float*) { return false; }
+void SetAimZoom(float) {}
+float EyeZoom() { return 1; }
 bool EyeTangents(float&, float&, float&, float&) { return false; }
 bool Aim(float&, float&) { return false; }
 void GunPass(bool) {}

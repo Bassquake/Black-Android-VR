@@ -66,6 +66,10 @@ void EndFrame();
 // the camera (view' = view * eye) and its projection with the game's near and far; false for any other projection
 bool StereoFrame();
 bool EyeCamera(const float* projection, float eye[16], float eye_projection[16]);
+// the aim's zoom in the headset: game thread, the game's (1 from the hip, its sights' or scope's aimed in), of which
+// the eyes take a share (EyeZoom, any thread: 1 none); EyeCamera's projection narrows by it, the gun's draws undo it
+void SetAimZoom(float game_zoom);
+float EyeZoom();
 // the eye's field of view as tangents (left and down negative), for what is shown at infinity ahead: the HUD
 bool EyeTangents(float& left, float& right, float& up, float& down);
 // the HUD's panel at infinity ahead: kHudTan wide each side (about 48 degrees across), the game's 4:3

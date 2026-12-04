@@ -207,12 +207,21 @@ void FieldOfView(X86Context& ctx, uint8_t*) {
     float aim = data ? G<float>(data + kDataAimZoom) : 1;
     float zoom = ctx.xmm[0].f[0];
     float hip = aim > 1 ? std::clamp((aim - zoom) / (aim - 1), 0.0f, 1.0f) : 1.0f;
-    // in the headset's stereo the eyes' projections replace the game's, whose view then only decides what is culled:
-    // wide enough to hold an eye's (about 100 degrees on Quest), the gun drawn as the eye sees it
-    uint32_t degrees = xr::InPlay() ? kHeadsetCullFov : game::Opt().fov;
-    float view = 1 + (Widen(degrees) - 1) * hip;
-    g_gun = xr::InPlay() ? 1.0f : view / (1 + (Widen(game::Opt().viewmodel_fov) - 1) * hip);
     float& fov = ctx.xmm[1].f[0];
+    // in the headset's stereo the eyes' projections replace the game's, whose view then only decides what is culled:
+    // wide enough to hold an eye's (about 100 degrees on Quest), the gun drawn as the eye sees it. Aiming in too: the
+    // eyes take no zoom, and a projection that changed each frame of the zoom was the camera's for none of them,
+    // drawn as the game's own (wide, arms and all)
+    // the eyes zoom instead, a share of it (xr::SetAimZoom)
+    if (xr::InPlay()) {
+        xr::SetAimZoom(zoom);
+        g_gun = 1.0f;
+        fov = float(kHeadsetCullFov);
+        return;
+    }
+    xr::SetAimZoom(1);
+    float view = 1 + (Widen(game::Opt().fov) - 1) * hip;
+    g_gun = view / (1 + (Widen(game::Opt().viewmodel_fov) - 1) * hip);
     if (view != 1) fov = std::atan(std::tan(fov * kHalf) * view) / kHalf;
 }
 
