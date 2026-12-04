@@ -521,6 +521,26 @@ bool HandBasis(float rows[3][3]) {
     return true;
 }
 
+// a pose's axes in the camera's space, Direct3D's (x right, y up, z ahead): OpenXR's z turned about
+static void Basis(const XrPosef& rel, float rows[3][3]) {
+    const XrVector3f axes[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, -1}};
+    for (int r = 0; r < 3; r++) {
+        XrVector3f v = QRotate(rel.orientation, axes[r]);
+        rows[r][0] = v.x;
+        rows[r][1] = v.y;
+        rows[r][2] = -v.z;
+    }
+}
+
+bool DrawnBases(float hand[3][3], float body[3][3]) {
+    if (!StereoFrame() || !g_draw_hand_ok || !g_used_on) return false;
+    Basis(RelativeToCamera(g_draw_hand), hand);
+    XrPosef still{};
+    still.orientation.w = 1;
+    Basis(RelativeToCamera(still), body);
+    return true;
+}
+
 bool HandCamera(float g[16]) {
     if (!g_in_play || !g_aim_ok) return false;
     HandFromRest(RelativeTo(g_aim_pose, g_aim_used[0], g_aim_used[1]), true, g);
@@ -979,6 +999,7 @@ bool GunMatrix(bool, float*) { return false; }
 void AimUsed(float, float) {}
 bool GunWorld(const float*, float*) { return false; }
 bool HandCamera(float*) { return false; }
+bool DrawnBases(float (*)[3], float (*)[3]) { return false; }
 bool HandAngles(float&, float&) { return false; }
 bool HandBasis(float (*)[3]) { return false; }
 void DrawnHead(bool, float, float) {}

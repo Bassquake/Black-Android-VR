@@ -3060,6 +3060,73 @@ constexpr ParkedRounds kParkedRounds[] = {
     {8190, 2, 8},    // magnum: the speedloader and its six
 };
 
+// The game's reflections take the camera's turn: in the headset, with the game camera turned by the head, they slid
+// as it turned. Each is put back to the body's turn (the camera's less the head's), as the room stays, with the bases
+// of xr::DrawnBases (rows, Direct3D's; the game camera's x the other side, so mirrored across). The ways found
+// holding still as the head turns, from the logged constants:
+// - shiny models (two programs: the world's and a gun's): the reflected ray onto the camera's axes (D3D c-82 to
+//   c-80, rows) for a sphere lookup; those rows take body transposed first. A gun's too: its bones are the game's
+//   aim, which in the headset is the hand's (AimSwap), so in the world already, not turned with the camera; and
+//   the hand's roll, which the aim lacks, before that
+// - windows and water: their lookup across on the camera's right (D3D c-76, level), turned about the world's up
+constexpr int kCameraAxes = 14;
+constexpr int kCameraRight = 20;
+constexpr uint64_t kShinyPrograms[] = {0x8a654751512fde21ull, 0x28b8d86d1cecc165ull};
+constexpr uint64_t kGlassProgram = 0x041f5128654ef5c3ull;
+enum class Reflection { kNone, kShiny, kGlass };
+
+static bool IsShinyProgram(uint64_t hash) {
+    return std::find(std::begin(kShinyPrograms), std::end(kShinyPrograms), hash) != std::end(kShinyPrograms);
+}
+
+// hand: for a gun, the hand's axes; its reflection takes the hand's roll about its ahead, which the game's aim (the
+// hand's yaw and pitch) leaves out: measured from the world's up (the body's), so the head's turn stays out of it
+static void TurnCameraAxes(std::array<std::array<float, 4>, 192>& vsc, const float body[3][3], const float (*hand)[3]) {
+    float b[3][3];
+    for (int r = 0; r < 3; r++)
+        for (int k = 0; k < 3; k++) b[r][k] = body[k][r];
+    if (hand) {
+        const float* f = hand[2];
+        const float* up = body[1];
+        float ar[3] = {up[1] * f[2] - up[2] * f[1], up[2] * f[0] - up[0] * f[2], up[0] * f[1] - up[1] * f[0]};
+        float len = std::sqrt(ar[0] * ar[0] + ar[1] * ar[1] + ar[2] * ar[2]);
+        if (len > 1e-3f) {
+            for (float& v : ar) v /= len;
+            float au[3] = {f[1] * ar[2] - f[2] * ar[1], f[2] * ar[0] - f[0] * ar[2], f[0] * ar[1] - f[1] * ar[0]};
+            float roll = std::atan2(hand[0][0] * au[0] + hand[0][1] * au[1] + hand[0][2] * au[2],
+                                    hand[0][0] * ar[0] + hand[0][1] * ar[1] + hand[0][2] * ar[2]);
+            // about f by roll (column vectors), then b by it
+            float c = std::cos(roll), sn = std::sin(roll);
+            const float x[3][3] = {{0, -f[2], f[1]}, {f[2], 0, -f[0]}, {-f[1], f[0], 0}};
+            float rot[3][3], t[3][3];
+            for (int r = 0; r < 3; r++)
+                for (int k = 0; k < 3; k++) rot[r][k] = (r == k ? c : 0) + sn * x[r][k] + (1 - c) * f[r] * f[k];
+            for (int r = 0; r < 3; r++)
+                for (int k = 0; k < 3; k++) t[r][k] = b[r][0] * rot[0][k] + b[r][1] * rot[1][k] + b[r][2] * rot[2][k];
+            std::memcpy(b, t, sizeof(b));
+        }
+    }
+    // the game camera's x the other side
+    for (int r = 0; r < 3; r++)
+        for (int k = 0; k < 3; k++)
+            if ((r == 0) != (k == 0)) b[r][k] = -b[r][k];
+    float m[3][3];
+    for (int r = 0; r < 3; r++)
+        for (int j = 0; j < 3; j++) m[r][j] = vsc[kCameraAxes + r][j];
+    for (int r = 0; r < 3; r++)
+        for (int j = 0; j < 3; j++) vsc[kCameraAxes + r][j] = b[r][0] * m[0][j] + b[r][1] * m[1][j] + b[r][2] * m[2][j];
+}
+
+static void TurnCameraRight(std::array<std::array<float, 4>, 192>& vsc, const float body[3][3]) {
+    // the head's yaw from the body, from the body's right in the camera's space
+    float a = -std::atan2(body[0][2], body[0][0]);
+    float c = std::cos(a), s = std::sin(a);
+    auto& r = vsc[kCameraRight];
+    float x = r[0], z = r[2];
+    r[0] = c * x - s * z;
+    r[2] = s * x + c * z;
+}
+
 static const ParkedRounds* RoundsOf(uint32_t indices) {
     for (const auto& r : kParkedRounds)
         if (r.indices == indices) return &r;
@@ -3107,6 +3174,8 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     SurfaceSize(draw_rt_ ? s.rt : s.zs, size.w, size.h);
     DrawConstants c{};
     const ParkedRounds* rounds = nullptr;  // the headset: a gun's parked rounds
+    Reflection reflection = Reflection::kNone;  // the headset
+    bool gun_roll = false;  // a gun's reflection takes the hand's roll
     FillSurfaceConstants(s, size, c);
     FillFogConstants(s, c);
     FillCombinerConstants(s, c);
@@ -3185,8 +3254,10 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
                     if (arms) std::memset(t0, 0, sizeof(t0));
                     // the rounds a reload takes, parked by the gun: not drawn
                     if (!arms) rounds = RoundsOf(count);
+                    gun_roll = !arms;
                     gun_index_++;
                 }
+                if (s.vs && IsShinyProgram(s.vs->hash)) reflection = Reflection::kShiny;
                 MatMul(t0, eye, t1);
                 MatMul(t1, eye_proj, t0);
                 MatMul(t0, vpm, corr);
@@ -3226,10 +3297,19 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
         CountDraw(draw_rt_, 3);  // drawn in screen space
     }
     Alloc vc;
-    if (rounds) {
+    // the glass program has its own projection: by program alone, in any eye's draw
+    if (s.vs && s.vs->hash == kGlassProgram && xr::StereoFrame()) reflection = Reflection::kGlass;
+    float hand[3][3], body[3][3];
+    if (reflection != Reflection::kNone && !xr::DrawnBases(hand, body)) reflection = Reflection::kNone;
+    if (rounds || reflection != Reflection::kNone) {
         auto vsc = s.vsc;
-        for (int r = kFirstBone + rounds->first * kBoneRows; r < kFirstBone + (rounds->last + 1) * kBoneRows; r++)
-            vsc[r] = {0, 0, 0, 0};
+        if (rounds)
+            for (int r = kFirstBone + rounds->first * kBoneRows; r < kFirstBone + (rounds->last + 1) * kBoneRows; r++)
+                vsc[r] = {0, 0, 0, 0};
+        if (reflection == Reflection::kGlass)
+            TurnCameraRight(vsc, body);
+        else if (reflection != Reflection::kNone)
+            TurnCameraAxes(vsc, body, gun_roll ? hand : nullptr);
         vc = Constants(vsc.data(), sizeof(vsc));
     } else {
         vc = Constants(s.vsc.data(), sizeof(s.vsc));
