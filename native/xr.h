@@ -84,6 +84,8 @@ bool GunMatrix(bool left_handed, float g[16]);
 // tracers) onto the hand as the renderer draws the gun
 void AimUsed(float yaw, float pitch);
 bool GunWorld(const float* view, float w[16]);
+// game thread: the same move in the game camera's own space (row vectors), from the gun at rest to the hand
+bool HandCamera(float g[16]);
 // game thread, where shots go: the right hand's yaw and pitch as Aim gives the head's, and its axes (right, up,
 // ahead) in the game camera's space, Direct3D's
 bool HandAngles(float& yaw, float& pitch);

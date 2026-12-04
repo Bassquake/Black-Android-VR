@@ -280,6 +280,39 @@ static uint32_t Follow(uint32_t matrix, uint32_t owner, bool axes) {
 
 constexpr uint32_t kEffectOwner = 0x44;
 
+// A shell thrown from its owner's ejection locator (the owner first, ret 0xC), on the event a shot's clip sends
+// (0x1E8A94): the player's locator, axes and place, onto the hand for the throw, then back
+constexpr uint32_t kCharLocators = 0x328;
+constexpr uint32_t kLocatorTable = 0x50;
+constexpr uint32_t kEjectIndex = 0x50;    // in the table: below zero, none
+constexpr uint32_t kEjectMatrix = 0x48;
+X86_EXTERN_FUNC(__imp__sub_00162FE0);
+X86_FUNC(sub_00162FE0) {
+    uint32_t owner = R32(ctx.esp + 4);
+    uint32_t locators = owner ? R32(owner + kCharLocators) : 0;
+    uint32_t matrix = 0;
+    // the locator is in the game camera's space, its x the other side to Direct3D's (the gun's at -x): the hand's
+    // move mirrored across to match
+    float g[16];
+    if (locators && owner == Player() && xr::InPlay() && xr::HandCamera(g) &&
+        int32_t(R32(R32(locators + kLocatorTable) + kEjectIndex)) >= 0)
+        matrix = R32(locators + kEjectMatrix);
+    float kept[16];
+    if (matrix) {
+        for (int r = 0; r < 4; r++)
+            for (int c = 0; c < 4; c++)
+                if ((r == 0) != (c == 0)) g[r * 4 + c] = -g[r * 4 + c];
+        std::memcpy(kept, HostPtr(matrix), sizeof(kept));
+        float* l = &G<float>(matrix);
+        for (int r = 0; r < 4; r++)
+            for (int c = 0; c < 4; c++)
+                l[r * 4 + c] = kept[r * 4] * g[c] + kept[r * 4 + 1] * g[4 + c] + kept[r * 4 + 2] * g[8 + c] +
+                               kept[r * 4 + 3] * g[12 + c];
+    }
+    __imp__sub_00162FE0(ctx, base);
+    if (matrix) std::memcpy(HostPtr(matrix), kept, sizeof(kept));
+}
+
 // the muzzle flash sprite, drawn with the matrix
 void FlashSprite(X86Context& ctx, uint8_t*) { ctx.eax = Follow(ctx.eax, Player(), true); }
 // effects that follow a locator of their owner (edi)
@@ -391,37 +424,44 @@ static void RestoreAmmo(uint32_t weapon, const KeptAmmo& kept) {
     if (G<uint16_t>(kept.ammo + kAmmoClip) < kept.clip) G<uint16_t>(kept.ammo + kAmmoClip) = kept.clip;
 }
 
-// the wait between a weapon's shots. The frame of a first shot is part of it: the fire clip runs that frame too
-// and holds its next shot where the wait ends
-// LOG_FIRST at the report level, which a release build shows
-#define REPORT_FIRST(n, ...) do { static int _c = 0; if (_c++ < (n)) LOGR(__VA_ARGS__); } while (0)
-
-static bool me_is_player(uint32_t weapon) { return R32(weapon + kWeaponOwner) == Player(); }
-
 // the headset: the camera turns with the head, the shots go where the right hand points. Around a player's weapon
 // update the player's camera axes (right, up, forward rows of its matrix at +0xD0) and the controller's yaw and
 // pitch are the hand's; then the head's again
 constexpr uint32_t kPlayerAxes = 0xD0;
+// the point a weapon's shots go to, from where they start (0x1CF0A9): made from the head's view before the update
+constexpr uint32_t kWeaponTarget = 0x10;
 struct AimSwap {
-    uint32_t axes = 0, controller = 0;
+    uint32_t axes = 0, controller = 0, target = 0;
     float kept[12] = {};
+    float kept_target[4] = {};
     float kept_yaw = 0, kept_pitch = 0;
-    explicit AimSwap(uint32_t me) {
+    explicit AimSwap(uint32_t weapon) {
+        uint32_t me = R32(weapon + kWeaponOwner);
         if (me != Player() || !xr::InPlay()) return;
         float basis[3][3], hy, hp;
-        if (!xr::HandBasis(basis) || !xr::HandAngles(hy, hp)) {
-            REPORT_FIRST(3, "hand aim: no hand for the player's weapon");
-            return;
-        }
+        if (!xr::HandBasis(basis) || !xr::HandAngles(hy, hp)) return;
         // the camera's axes in the world: what takes the hand's (in the camera's space) into the world
         axes = me + kPlayerAxes;
         float* m = &G<float>(axes);
         std::memcpy(kept, m, sizeof(kept));
-        REPORT_FIRST(2, "hand aim: the player's axes %.2f %.2f %.2f / %.2f %.2f %.2f / %.2f %.2f %.2f", m[0], m[1],
-                     m[2], m[4], m[5], m[6], m[8], m[9], m[10]);
+        // the player's first row is the camera's other side to Direct3D's x (shots went mirrored): the hand's turn
+        // mirrored across, so its part across changes sign
+        for (int r = 0; r < 3; r++)
+            for (int c = 0; c < 3; c++)
+                if ((r == 0) != (c == 0)) basis[r][c] = -basis[r][c];
         for (int r = 0; r < 3; r++)
             for (int c = 0; c < 3; c++)
                 m[r * 4 + c] = basis[r][0] * kept[c] + basis[r][1] * kept[4 + c] + basis[r][2] * kept[8 + c];
+        // the target along the hand's ray from the eye, as far as the head's was (some way out, so a near wall ahead
+        // of the head does not bend the shot)
+        target = weapon + kWeaponTarget;
+        float* t = &G<float>(target);
+        std::memcpy(kept_target, t, sizeof(kept_target));
+        const float* eye = &G<float>(me + kPlayerEye);
+        float d = 0;
+        for (int i = 0; i < 3; i++) d += (t[i] - eye[i]) * (t[i] - eye[i]);
+        d = std::max(std::sqrt(d), 50.0f);
+        for (int i = 0; i < 3; i++) t[i] = eye[i] + m[8 + i] * d;
         controller = game::AimController();
         if (controller) {
             float& yaw = G<float>(controller + 0x18);
@@ -434,6 +474,7 @@ struct AimSwap {
     }
     ~AimSwap() {
         if (axes) std::memcpy(HostPtr(axes), kept, sizeof(kept));
+        if (target) std::memcpy(HostPtr(target), kept_target, sizeof(kept_target));
         if (controller) {
             G<float>(controller + 0x18) = kept_yaw;
             G<float>(controller + 0x1C) = kept_pitch;
@@ -441,10 +482,12 @@ struct AimSwap {
     }
 };
 
+// the wait between a weapon's shots. The frame of a first shot is part of it: the fire clip runs that frame too
+// and holds its next shot where the wait ends
 X86_EXTERN_FUNC(__imp__sub_001EEFD0);
 X86_FUNC(sub_001EEFD0) {
     uint32_t weapon = R32(ctx.esp + 4);
-    AimSwap swap(R32(weapon + kWeaponOwner));
+    AimSwap swap(weapon);
     float& wait = G<float>(weapon + kWeaponWait);
     float rest = wait;
     float dt = Dt();
@@ -452,12 +495,6 @@ X86_FUNC(sub_001EEFD0) {
     uint32_t rounds = Rounds(weapon);
     __imp__sub_001EEFD0(ctx, base);
     bool shot = Rounds(weapon) < rounds;
-    if (shot && me_is_player(weapon)) REPORT_FIRST(6, "hand aim: a shot, swapped %d", swap.axes ? 1 : 0);
-    if (shot && swap.axes) {
-        const float* h = &G<float>(swap.axes + 32);
-        REPORT_FIRST(6, "head aim: a shot along the hand %.2f %.2f %.2f, the head's forward %.2f %.2f %.2f", h[0], h[1],
-                  h[2], swap.kept[8], swap.kept[9], swap.kept[10]);
-    }
     RestoreAmmo(weapon, kept);
     uint32_t me = R32(weapon + kWeaponOwner);
     // the rapid fire cheat: a shot's wait, its fire mode's +0x20, is that many times shorter

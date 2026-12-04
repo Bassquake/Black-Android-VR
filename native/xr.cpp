@@ -521,6 +521,12 @@ bool HandBasis(float rows[3][3]) {
     return true;
 }
 
+bool HandCamera(float g[16]) {
+    if (!g_in_play || !g_aim_ok) return false;
+    HandFromRest(RelativeTo(g_aim_pose, g_aim_used[0], g_aim_used[1]), true, g);
+    return true;
+}
+
 bool GunWorld(const float* view, float w[16]) {
     if (!g_in_play || !g_aim_ok) return false;
     float g[16], inv[16], t[16];
@@ -972,6 +978,7 @@ void GunPass(bool) {}
 bool GunMatrix(bool, float*) { return false; }
 void AimUsed(float, float) {}
 bool GunWorld(const float*, float*) { return false; }
+bool HandCamera(float*) { return false; }
 bool HandAngles(float&, float&) { return false; }
 bool HandBasis(float (*)[3]) { return false; }
 void DrawnHead(bool, float, float) {}
