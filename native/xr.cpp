@@ -80,7 +80,8 @@ std::atomic<float> g_used_yaw{0}, g_used_pitch{0};
 // render thread whether the draws are the first person models (GunPass)
 XrSpace g_hand_space = XR_NULL_HANDLE;
 XrPosef g_draw_hand{};
-bool g_draw_hand_ok = false;
+bool g_draw_hand_ok = false;  // seen once: then kept, the last pose while it is not tracked
+bool g_draw_hand_tracked = false;
 bool g_gun_pass = false;
 // where the game holds the gun's grip, in its camera's space (metres: right, up, forward): moved onto the hand
 constexpr float kGunAnchor[3] = {0.12f, -0.10f, 0.33f};
@@ -402,11 +403,17 @@ void PrepareNext() {
     g_stereo = true;
     g_eye ^= 1;
     g_draw = v[g_eye];
+    // a controller held still a while stops being tracked: the hand stays where it was last seen, so the gun keeps
+    // to it and the game's own first person models (arms, the gun at rest) do not come back
     XrSpaceLocation hand{XR_TYPE_SPACE_LOCATION};
-    g_draw_hand_ok = g_hand_space && xrLocateSpace(g_hand_space, g_local, li.displayTime, &hand) == XR_SUCCESS &&
-                     (hand.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) &&
-                     (hand.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT);
-    if (g_draw_hand_ok) g_draw_hand = hand.pose;
+    bool tracked = g_hand_space && xrLocateSpace(g_hand_space, g_local, li.displayTime, &hand) == XR_SUCCESS &&
+                   (hand.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) &&
+                   (hand.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT);
+    if (tracked) g_draw_hand = hand.pose;
+    if (tracked != g_draw_hand_tracked)
+        LOGR("xr: right controller %s", tracked ? "tracked" : "not tracked: kept where it was last seen");
+    g_draw_hand_tracked = tracked;
+    g_draw_hand_ok = g_draw_hand_ok || tracked;
 }
 
 // a pose taken into the game camera's turn (yaw, pitch: radians, OpenXR's)
@@ -469,11 +476,13 @@ bool Aim(float& yaw, float& pitch) {
     // to draw. The camera turns with the head (so the game culls what the eyes see); the hand is kept for the gun's
     // effects and the shots (HandDirection)
     XrTime when = t + 2 * g_period;
+    // untracked (held still a while): where it was last seen, as the drawn hand
     XrSpaceLocation hand{XR_TYPE_SPACE_LOCATION};
-    g_aim_ok = xrLocateSpace(g_hand_space, g_local, when, &hand) == XR_SUCCESS &&
-               (hand.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) &&
-               (hand.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT);
-    if (g_aim_ok) g_aim_pose = hand.pose;
+    bool tracked = xrLocateSpace(g_hand_space, g_local, when, &hand) == XR_SUCCESS &&
+                   (hand.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) &&
+                   (hand.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT);
+    if (tracked) g_aim_pose = hand.pose;
+    g_aim_ok = g_aim_ok || tracked;
     XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
     if (xrLocateSpace(g_head, g_local, when, &loc) != XR_SUCCESS ||
         !(loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT))
