@@ -74,6 +74,7 @@ constexpr float kDpadAt = 0.6f;
 std::atomic<float> g_snap{0};
 bool g_snap_held = false;
 bool g_panel_combo = false;  // both thumbsticks held: the panel toggled once
+float g_grip[2] = {};         // left, right: the grips, under g_input_lock
 std::atomic<float> g_used_yaw{0}, g_used_pitch{0};
 
 // hand aim: the right controller's aim space, its pose as the eye being drawn sees it (g_draw's time), and on the
@@ -668,7 +669,10 @@ void OnStateChanged(XrSessionState s) {
     }
     std::lock_guard lock(g_input_lock);
     g_focused = s == XR_SESSION_STATE_FOCUSED;
-    if (!g_focused) g_pad = {};
+    if (!g_focused) {
+        g_pad = {};
+        g_grip[0] = g_grip[1] = 0;
+    }
 }
 
 void PollEvents() {
@@ -748,13 +752,15 @@ void SyncInput() {
     p.analog[1] = Bool(kB) ? 0xFF : 0;
     p.analog[2] = Bool(kX) ? 0xFF : 0;
     p.analog[3] = Bool(kY) ? 0xFF : 0;
-    p.analog[4] = Analog(Float(kGripR));
-    p.analog[5] = Analog(Float(kGripL));
+    // the grips are no buttons of the game's (the left grip's White skipped the music track): the left one is the
+    // menu button's shift, the right one the stick's up and down onto the weapons in play (Merge)
+    p.analog[4] = p.analog[5] = 0;
+    float grip_l = Float(kGripL), grip_r = Float(kGripR);
     p.analog[6] = Analog(Float(kAim));
     p.analog[7] = Analog(Float(kFire));
     // dpad up/down/left/right, start, back, left thumb, right thumb: the menu button is start, held with the left
     // grip it is back
-    bool menu = Bool(kMenu), grip = Float(kGripL) > 0.5f;
+    bool menu = Bool(kMenu), grip = grip_l > 0.5f;
     if (menu && !grip) p.buttons |= 1 << 4;
     if (menu && grip) p.buttons |= 1 << 5;
     // both thumbsticks clicked together: the settings panel (cheats, weapons), which the keyboard has on F10
@@ -765,6 +771,8 @@ void SyncInput() {
     if (Bool(kThumbR) && !both) p.buttons |= 1 << 7;
     std::lock_guard lock(g_input_lock);
     g_pad = p;
+    g_grip[0] = grip_l;
+    g_grip[1] = grip_r;
 }
 
 }  // namespace
@@ -973,21 +981,27 @@ void Merge(int port, input::Pad& p) {
     further(p.rx, x.rx);
     further(p.ry, x.ry);
     // the right stick. In play the head looks around, so the stick snaps the body round (left, right) and is the
-    // dpad (up, down; left and right with the left grip held); a pitched camera under a level head would tilt the
-    // world, a smooth turn sicken. In the menus it is the whole dpad
+    // dpad's up and down; a pitched camera under a level head would tilt the world, a smooth turn sicken. In the
+    // menus it is the whole dpad
     float sx = x.rx / 32767.0f, sy = x.ry / 32767.0f;
     bool across = std::fabs(sx) > std::fabs(sy);  // the stick's main direction only, as a dpad
     bool up = !across && sy > kDpadAt, down = !across && sy < -kDpadAt;
     bool left = across && sx < -kDpadAt, right = across && sx > kDpadAt;
     if (g_in_play) {
-        bool grip = x.analog[5] > 0x80;
-        if (!grip && !g_snap_held && across && std::fabs(sx) > kSnapAt) {
+        if (!g_snap_held && across && std::fabs(sx) > kSnapAt) {
             // yaw is positive left
             g_snap.store(g_snap.load() + (sx > 0 ? -kSnapDegrees : kSnapDegrees));
             g_snap_held = true;
         }
         if (std::fabs(sx) < kSnapRelease) g_snap_held = false;
-        if (!grip) left = right = false;
+        left = right = false;
+        // the right grip held: the stick's up and down are the next and the last weapon (the dpad's right, left),
+        // not the firing mode and the health pack
+        if (g_grip[1] > 0.5f) {
+            if (up) right = true;
+            if (down) left = true;
+            up = down = false;
+        }
         p.rx = p.ry = 0;
     }
     p.buttons |= (up ? 1 : 0) | (down ? 2 : 0) | (left ? 4 : 0) | (right ? 8 : 0);
