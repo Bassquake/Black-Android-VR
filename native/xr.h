@@ -63,6 +63,8 @@ bool StereoFrame();
 bool EyeCamera(const float* projection, float eye[16], float eye_projection[16]);
 // the eye's field of view as tangents (left and down negative), for what is shown at infinity ahead: the HUD
 bool EyeTangents(float& left, float& right, float& up, float& down);
+// the HUD's panel at infinity ahead: kHudTan wide each side (about 48 degrees across), the game's 4:3
+constexpr float kHudTan = 0.45f;
 
 // any thread: in play, where the game is seen in stereo; the menu, pause and films are on the screen
 bool InPlay();

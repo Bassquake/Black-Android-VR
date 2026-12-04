@@ -14,6 +14,7 @@
 #include "game/layout.h"
 #include "xdk/d3d8.h"
 #include "xdk/hle.h"
+#include "xr.h"
 
 using namespace kernel;
 using namespace layout;
@@ -28,12 +29,15 @@ constexpr uint32_t kFromHud = 0x13C02F;
 constexpr uint32_t kFromFlash = 0x121E82;
 constexpr uint32_t kFromHost = 0xFFFFFFF0;
 constexpr uint32_t kTitleFade = 0xD71A0;  // draw callback of the level title card's full screen rectangle
+constexpr uint32_t kItemCallback = 0x44;  // a HUD list item's draw callback
 constexpr float kOff = -1;
 constexpr float kCentre = 0.5f;
 
 float g_anchor = kOff;
 float g_width = 640;
+float g_height = 480;
 uint32_t g_hud = 0;  // the player's HUD while its list draws
+uint32_t g_item = 0;  // its item drawing
 float g_inset = 0;   // 640x480 pixels a sprite's uv is pulled in by at each edge
 
 // The game takes the screen's shape once at boot: its flag, the view and the Flash stage follow the output.
@@ -50,10 +54,38 @@ void FollowOutput() {
     if (ui) G<float>(ui + kStageScaleX) = float(int32_t(R32(display + kDisplayWidth))) / 640 * k;
 }
 
+// The headset: the crosshair, what the player's HUD draws small in the middle of the screen (not the title card's
+// fade), is shown where the right hand points, shots going there. Its points are moved before they join the 2D
+// layer's batch, which draws later
+bool IsCrosshair(X86Context& ctx, uint32_t count) {
+    if (!g_hud || !xr::InPlay() || !count || (g_item && R32(g_item + kItemCallback) == kTitleFade)) return false;
+    uint32_t points = ctx.eax;
+    float offset = G<float>(R32(ctx.esp + 4));
+    float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+    for (uint32_t i = 0; i < count; i++) {
+        float x = G<float>(points + i * 8) + offset, y = G<float>(points + i * 8 + 4);
+        x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+    }
+    float cx = (x0 + x1) / 2 - g_width / 2, cy = (y0 + y1) / 2 - g_height / 2;
+    float most = g_height / 6;  // the crosshair opens with the spread
+    return std::abs(cx) < g_height / 30 && std::abs(cy) < g_height / 30 && x1 - x0 < most && y1 - y0 < most;
+}
+
+// where the right hand points on the HUD's panel, in screen pixels from the middle (down positive)
+bool HandOnHud(float& dx, float& dy) {
+    float basis[3][3];
+    if (!xr::HandBasis(basis)) return false;
+    const float* f = basis[2];  // ahead, the camera's space: x right, y up, z ahead
+    if (f[2] < 0.1f) return false;
+    dx = f[0] / f[2] / xr::kHudTan * g_width / 2;
+    dy = -f[1] / f[2] / (xr::kHudTan * 0.75f) * g_height / 2;
+    return true;
+}
+
 // An emitter's points, eax: x, y pairs, each drawn at itself plus the offset at [esp+4]. Moved for the call, not
 // in the vertex buffer: strips are joined there with copies of vertices. Centred, a point on a screen side stays
 template <typename F>
-void Emit(X86Context& ctx, uint8_t* base, uint32_t count, F emit) {
+void EmitMoved(X86Context& ctx, uint8_t* base, uint32_t count, F emit) {
     if (g_anchor < 0) return emit(ctx, base);
     static std::vector<float> saved;
     uint32_t points = ctx.eax;
@@ -67,6 +99,21 @@ void Emit(X86Context& ctx, uint8_t* base, uint32_t count, F emit) {
     }
     emit(ctx, base);
     for (uint32_t i = 0; i < count; i++) G<float>(points + i * 8) = saved[i];
+}
+
+template <typename F>
+void Emit(X86Context& ctx, uint8_t* base, uint32_t count, F emit) {
+    float dx, dy;
+    if (!IsCrosshair(ctx, count) || !HandOnHud(dx, dy)) return EmitMoved(ctx, base, count, emit);
+    static std::vector<float> saved;
+    uint32_t points = ctx.eax;
+    saved.assign(&G<float>(points), &G<float>(points) + count * 2);
+    for (uint32_t i = 0; i < count; i++) {
+        G<float>(points + i * 8) += dx;
+        G<float>(points + i * 8 + 4) += dy;
+    }
+    EmitMoved(ctx, base, count, emit);
+    for (uint32_t i = 0; i < count * 2; i++) G<float>(points + i * 4) = saved[i];
 }
 
 // Upscaled, a sprite's outer pixels sample up to half a texel past its edge texels and the filter blends in what lies
@@ -196,6 +243,7 @@ X86_FUNC(sub_000D99A0) {
     bool screen = display && width == R32(display) && from != kFromFlash && from != kFromHost;
     g_anchor = screen && game::Wide() ? kCentre : kOff;
     g_width = float(width);
+    g_height = float(d3d::State().viewport.h);
     bool native = from != kFromFlash && from != kFromHost;
     g_inset = native ? std::max(0.0f, 0.5f - 0.5f / app::RenderScale(480)) : 0;
 }
@@ -216,7 +264,6 @@ constexpr uint32_t kComponentNext = 8;
 constexpr uint32_t kComponentAnchor = 0x10;
 // list item and its frame
 constexpr uint32_t kItemFrame = 0x40;
-constexpr uint32_t kItemCallback = 0x44;
 constexpr uint32_t kFrameHeight = 0xC;
 
 // List draw, ecx the list
@@ -248,6 +295,7 @@ bool HudShown() { return NowMs() - g_hud_ms.load(std::memory_order_relaxed) < 25
 
 // A list's item before it draws, ebx. Hidden, the HUD draws only the title card's fade: false skips the callback
 bool HudItem(X86Context& ctx, uint8_t*) {
+    g_item = g_hud ? ctx.ebx : 0;
     if (g_hud && R32(ctx.ebx + kItemCallback) != kTitleFade) g_hud_ms.store(NowMs(), std::memory_order_relaxed);
     if (g_hud && game::g_hide_hud && R32(ctx.ebx + kItemCallback) != kTitleFade) return false;
     uint32_t frame = R32(ctx.ebx + kItemFrame);

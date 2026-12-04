@@ -3132,8 +3132,7 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
                       std::none_of(std::begin(stages.rt), std::end(stages.rt), [](bool b) { return b; }) &&
                       xr::EyeTangents(l, r, u, dn);
         if (hud_ok) {
-            constexpr float kHudTan = 0.45f;  // about 48 degrees across
-            float hx = kHudTan, hy = kHudTan * 0.75f;  // the game's 4:3
+            float hx = xr::kHudTan, hy = xr::kHudTan * 0.75f;
             const float m[16] = {2 * hx / (r - l), 0, 0, 0, 0, 2 * hy / (u - dn), 0, 0, 0, 0, 1, 0,
                                  -(r + l) / (r - l), -(u + dn) / (u - dn), 0, 1};
             std::memcpy(hud, m, sizeof(hud));
