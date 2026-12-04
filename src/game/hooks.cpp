@@ -514,11 +514,15 @@ constexpr uint32_t kAnimClip = 0x54;
 constexpr uint32_t kAnimName = 0x5C;
 constexpr uint32_t kAnimFrom = 0x90;
 // animation clip
-constexpr uint32_t kAnimClipHash = 0x18;
+constexpr uint32_t kAnimClipTime = 0x14;      // started at 0 (0x97142)
+constexpr uint32_t kAnimClipLastTime = 0x18;
+constexpr uint32_t kAnimClipHash = 0x18;      // a fade's: what it plays
 constexpr uint32_t kAnimClipFades = 0x88;
 constexpr uint32_t kFadeSize = 0x28;
 constexpr uint32_t kAnimClipFadeSlot = 0x1C8;  // the current fade
 constexpr uint32_t kFireLoopHash = 0x6D9D2AC0;
+
+constexpr const char* kIdleClip = "S_001";
 
 static bool IsFireClip(const std::string& name) {
     static const char* fire[] = {"S_100", "S_110", "S_114", "S_130", "S_170", "S_176"};
@@ -538,6 +542,14 @@ X86_FUNC(sub_0017B130) {
     int16_t slot = G<int16_t>(clip + kAnimClipFadeSlot);
     uint32_t fade = clip + kAnimClipFades + slot * kFadeSize;
     __imp__sub_0017B130(ctx, base);
+    // the headset: the idle (FP_<weapon>_S_001) held at its start, the gun still in the hand rather than swaying
+    if (xr::InPlay()) {
+        std::string name = ReadCString(ac + kAnimName, 13);
+        if (name.size() >= 5 && name.compare(name.size() - 5, 5, kIdleClip) == 0) {
+            W32(clip + kAnimClipTime, 0);
+            W32(clip + kAnimClipLastTime, 0);
+        }
+    }
     if (G<int16_t>(clip + kAnimClipFadeSlot) == slot || FrameShare() >= 1) return;
     uint32_t weapon = R32(R32(ac + kAnimOwner) + kPlayerWeapon);
     if (weapon && R32(weapon + kWeaponState) == 1) {
