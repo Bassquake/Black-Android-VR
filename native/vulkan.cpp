@@ -3112,6 +3112,7 @@ struct ParkedRounds {
 constexpr ParkedRounds kParkedRounds[] = {
     {5156, 37, 37},  // SPAS 12: the shell
     {8190, 2, 8},    // magnum: the speedloader and its six
+    {6966, 31, 31},  // M16A2 + M203: the launcher's grenade
 };
 
 // The game's reflections take the camera's turn: in the headset, with the game camera turned by the head, they slid

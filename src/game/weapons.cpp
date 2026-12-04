@@ -8,6 +8,7 @@
 #include "game/weapons.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cctype>
@@ -27,6 +28,7 @@
 #include "game/layout.h"
 #include "kernel/disc.h"
 #include "kernel/memory.h"
+#include "xr.h"
 #include "xdk/hle.h"
 
 using namespace kernel;
@@ -920,6 +922,47 @@ void AutoSuppressor(const Level& l) {
     DiagLog("weapons: suppressor on for %s (weapon %08X)", code.c_str(), unsigned(w));
 }
 
+// the headset: the game holds each gun its own way out from the camera, and the hand's anchor was set for a pistol's
+// grip: how much further back (metres) the hand goes on each other gun, as each was tried in the headset; negative,
+// the gun drawn further back than a pistol (the MAC-10's, P90's grip further out). Pistols, the Glock and magnum: 0
+constexpr float kLongGunBack = 0.12f;
+const std::map<std::string, float> kGunHolds = {
+    {"MP1", 0.07f},        {"MP5", 0.07f},        {"P90", -0.18f},       {"P95", -0.18f},       {"AK1", 0.17f},
+    {"AK5", 0.17f},        {"ASR", 0.17f},        {"AS5", 0.17f},        {"M16", kLongGunBack}, {"M45", kLongGunBack},
+    {"BNS", 0.07f},        {"SHG", 0.14f},        {"SH5", 0.14f},        {"RM1", 0.30f},        {"RM5", 0.30f},
+    {"SNR", -0.01f},       {"SN5", -0.01f},       {"HVY", 0.07f},        {"HV5", 0.07f},        {"RPG", -0.03f},
+    {"GRL", -0.01f},       {"SM3", -0.10f},       {"MC5", -0.10f},       {"SMG", -0.04f},       {"SM5", -0.04f}};
+
+// and those the game holds at a slant at rest, turned to lie along the controller (degrees: pitch up, yaw right,
+// roll; only yaw's sign tried), as each was tried in the headset: the Walther 2000 rests pointing 45 degrees left
+const std::map<std::string, std::array<float, 3>> kGunTurns = {
+    {"SNR", {0, 45, 0}},
+    {"SN5", {0, 45, 0}},
+};
+
+// and those that sit off to the side of the controller still, moved right (metres), as tried in the headset
+const std::map<std::string, float> kGunSides = {{"SNR", 0.04f}, {"SN5", 0.04f}};
+
+void GunBack(const Level& l) {
+    static uint32_t last = ~0u;
+    uint32_t w = R32(l.inventory + kInvHeld);
+    int type = w ? G<uint8_t>(w + kWeaponType) : -1;
+    uint32_t key = w ? (w ^ uint32_t(type) << 24) : 0;
+    if (key == last) return;
+    last = key;
+    std::string code = type >= 0 && type < l.count ? CodeOf(Decode(EntryKey(l, type))) : "";
+    auto it = kGunHolds.find(code);
+    float back = it == kGunHolds.end() ? 0.0f : it->second;
+    xr::SetGunBack(back);
+    auto side = kGunSides.find(code);
+    xr::SetGunSide(side == kGunSides.end() ? 0.0f : side->second);
+    auto turn = kGunTurns.find(code);
+    if (turn == kGunTurns.end()) xr::SetGunTurn(0, 0, 0);
+    else xr::SetGunTurn(turn->second[0], turn->second[1], turn->second[2]);
+    xr::SetGripFires(code == "BNS");
+    LOGR("xr: weapon in hand %s: the hand %.2f m back", code.empty() ? "none" : code.c_str(), back);
+}
+
 // the weapon whose suppressor was changed in hand went out; once the other one is in hand it is brought back
 void SwapBack(const Level& l) {
     if (!g_swap_back) return;
@@ -980,6 +1023,7 @@ void WeaponsTick(X86Context& ctx) {
     if (ReadLevel(l)) {
         AutoSuppressor(l);
         SwapBack(l);
+        if (xr::kEnabled) GunBack(l);
     } else {
         g_applied.clear();
         g_swap_back = 0;

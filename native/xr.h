@@ -90,6 +90,20 @@ void DrawnHead(bool on, float yaw, float pitch);
 // hand; false for any other draw
 void GunPass(bool on);
 bool GunMatrix(bool left_handed, float g[16]);
+// game thread, any time: how much further back (metres) the hand holds the gun in hand than a pistol's grip, the long
+// guns being held further out by the game; GunMatrix, GunWorld and HandCamera all take it
+void SetGunBack(float metres);
+// game thread, any time: the gun in hand turned about its grip (degrees: pitch up, yaw right, roll), for a gun whose
+// pose at rest the game holds at a slant, to lie along the controller; GunMatrix, GunWorld and HandCamera take it
+void SetGunTurn(float pitch, float yaw, float roll);
+// game thread: how much of that turn is taken (0 to 1): the slant is the idle's (FP_<weapon>_S_001) alone, the other
+// clips (fire, reload) hold the gun straight
+void SetGunRest(float share);
+bool GunTurned();  // any thread: the gun in hand has a turn (SetGunTurn)
+// game thread: the gun in hand that much further right on the hand (metres), past every gun's kGunSide
+void SetGunSide(float metres);
+// game thread: the gun in hand has a launcher under it, which the right grip's tap fires (the left trigger)
+void SetGripFires(bool on);
 // game thread: the yaw and pitch (degrees, the controller's) the camera took from Aim; then GunWorld, for the
 // game's view matrix, the world's change (row vectors) that moves what the game puts at its gun (muzzle flash,
 // tracers) onto the hand as the renderer draws the gun

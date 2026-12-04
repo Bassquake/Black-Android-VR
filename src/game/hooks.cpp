@@ -532,6 +532,7 @@ constexpr uint32_t kAnimClipFadeSlot = 0x1C8;  // the current fade
 constexpr uint32_t kFireLoopHash = 0x6D9D2AC0;
 
 constexpr const char* kIdleClip = "S_001";
+constexpr const char* kMoveClip = "S_050";
 
 static bool IsFireClip(const std::string& name) {
     static const char* fire[] = {"S_100", "S_110", "S_114", "S_130", "S_170", "S_176"};
@@ -551,13 +552,22 @@ X86_FUNC(sub_0017B130) {
     int16_t slot = G<int16_t>(clip + kAnimClipFadeSlot);
     uint32_t fade = clip + kAnimClipFades + slot * kFadeSize;
     __imp__sub_0017B130(ctx, base);
-    // the headset: the idle (FP_<weapon>_S_001) held at its start, the gun still in the hand rather than swaying
+    // the headset: the idle (FP_<weapon>_S_001) held at its start, the gun still in the hand rather than swaying.
+    // A gun the idle slants (xr::SetGunTurn) is turned straight while it plays, eased in and out with the clips' fade
     if (xr::InPlay()) {
         std::string name = ReadCString(ac + kAnimName, 13);
-        if (name.size() >= 5 && name.compare(name.size() - 5, 5, kIdleClip) == 0) {
+        bool idle = name.size() >= 5 && name.compare(name.size() - 5, 5, kIdleClip) == 0;
+        // a gun the idle slants moves (FP_<weapon>_S_050) slanted too: held at its start and turned straight the same
+        // way, the gun staying on the hand
+        if (!idle && xr::GunTurned()) idle = name.size() >= 5 && name.compare(name.size() - 5, 5, kMoveClip) == 0;
+        if (idle) {
             W32(clip + kAnimClipTime, 0);
             W32(clip + kAnimClipLastTime, 0);
         }
+        static float rest = 1.0f;
+        float step = std::min(1.0f, 0.15f * FrameShare());
+        rest = std::clamp(rest + std::clamp((idle ? 1.0f : 0.0f) - rest, -step, step), 0.0f, 1.0f);
+        xr::SetGunRest(rest);
     }
     if (G<int16_t>(clip + kAnimClipFadeSlot) == slot || FrameShare() >= 1) return;
     uint32_t weapon = R32(R32(ac + kAnimOwner) + kPlayerWeapon);

@@ -21,10 +21,12 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include "common/menu.h"
@@ -75,6 +77,10 @@ std::atomic<float> g_snap{0};
 bool g_snap_held = false;
 bool g_panel_combo = false;  // both thumbsticks held: the panel toggled once
 float g_grip[2] = {};         // left, right: the grips, under g_input_lock
+// game thread (Merge): the right grip's tap onto the left trigger
+constexpr int kGripPulse = 4;
+bool g_grip_was_held = false, g_grip_switched = false;
+int g_grip_pulse = 0;
 std::atomic<float> g_used_yaw{0}, g_used_pitch{0};
 
 // hand aim: the right controller's aim space, its pose as the eye being drawn sees it (g_draw's time), and on the
@@ -86,6 +92,14 @@ bool g_draw_hand_tracked = false;
 bool g_gun_pass = false;
 // where the game holds the gun's grip, in its camera's space (metres: right, up, forward): moved onto the hand
 constexpr float kGunAnchor[3] = {0.12f, -0.10f, 0.33f};
+// then, after the gun's own turn (SetGunTurn), the gun that much to the right on the hand: so a turned gun moves the
+// same way as the rest
+constexpr float kGunSide = 0.04f;
+std::atomic<float> g_gun_back{0.0f};
+std::atomic<float> g_gun_turn[3] = {0.0f, 0.0f, 0.0f};  // SetGunTurn: pitch, yaw, roll, degrees
+std::atomic<float> g_gun_rest{1.0f};
+std::atomic<float> g_gun_side{0.0f};  // SetGunSide                    // SetGunRest: the share of it taken
+std::atomic<bool> g_grip_fires{false};  // SetGripFires: the right grip's tap is the left trigger  // SetGunBack: the grip that much nearer the camera
 // the game thread's: the hand where Aim found it, and the turn the game camera took from it (AimUsed)
 XrPosef g_aim_pose{};
 bool g_aim_ok = false;
@@ -440,13 +454,44 @@ void PoseMatrix(const XrPosef& pose, bool left_handed, float m[16]);
 // into the hand's pose
 void HandFromRest(const XrPosef& hand_in_camera, bool left_handed, float g[16]) {
     const float s = left_handed ? 1.0f : -1.0f;
-    float to_grip[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -kGunAnchor[0], -kGunAnchor[1], -s * kGunAnchor[2], 1};
-    float hand[16];
+    float z = kGunAnchor[2] - g_gun_back.load(std::memory_order_relaxed);
+    float to_grip[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -kGunAnchor[0], -kGunAnchor[1], -s * z, 1};
+    // the gun's own turn about its grip (SetGunTurn): yaw, then pitch, then roll, in the camera's space with ahead
+    // as z (its sign the handedness's, so both agree)
+    float deg[3];
+    float share = g_gun_rest.load(std::memory_order_relaxed);
+    for (int i = 0; i < 3; i++) deg[i] = g_gun_turn[i].load(std::memory_order_relaxed) * share;
+    const float k = 3.14159265f / 180;
+    float cp = std::cos(deg[0] * k), sp = std::sin(deg[0] * k), cy = std::cos(deg[1] * k), sy = std::sin(deg[1] * k);
+    float cr = std::cos(deg[2] * k), sr = std::sin(deg[2] * k);
+    // column vectors: Ry(yaw) Rx(-pitch) Rz(roll), x right, y up, z ahead
+    const float ry[3][3] = {{cy, 0, -sy}, {0, 1, 0}, {sy, 0, cy}};
+    const float rx[3][3] = {{1, 0, 0}, {0, cp, sp}, {0, -sp, cp}};
+    const float rz[3][3] = {{cr, -sr, 0}, {sr, cr, 0}, {0, 0, 1}};
+    float t[3][3] = {}, rot[3][3] = {};
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++)
+            for (int m = 0; m < 3; m++) t[i][j] += ry[i][m] * rx[m][j];
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++)
+            for (int m = 0; m < 3; m++) rot[i][j] += t[i][m] * rz[m][j];
+    // row vectors (transposed), ahead mirrored to the rest space's z (s)
+    const float sz[3] = {1, 1, -s};
+    float turn[16] = {};
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++) turn[i * 4 + j] = sz[i] * rot[j][i] * sz[j];
+    turn[12] = kGunSide + g_gun_side.load(std::memory_order_relaxed);
+    turn[15] = 1;
+    float hand[16], a[16];
     PoseMatrix(hand_in_camera, left_handed, hand);
-    for (int r = 0; r < 4; r++)
-        for (int c = 0; c < 4; c++)
-            g[r * 4 + c] = to_grip[r * 4] * hand[c] + to_grip[r * 4 + 1] * hand[4 + c] +
-                           to_grip[r * 4 + 2] * hand[8 + c] + to_grip[r * 4 + 3] * hand[12 + c];
+    auto mul = [](const float* x, const float* y, float* out) {
+        for (int r = 0; r < 4; r++)
+            for (int c = 0; c < 4; c++)
+                out[r * 4 + c] = x[r * 4] * y[c] + x[r * 4 + 1] * y[4 + c] + x[r * 4 + 2] * y[8 + c] +
+                                 x[r * 4 + 3] * y[12 + c];
+    };
+    mul(to_grip, turn, a);
+    mul(a, hand, g);
 }
 
 // a pose's own matrix (its space into the parent's), Direct3D row vectors: EyeMatrix's inverse
@@ -997,10 +1042,22 @@ void Merge(int port, input::Pad& p) {
         left = right = false;
         // the right grip held: the stick's up and down are the next and the last weapon (the dpad's right, left),
         // not the firing mode and the health pack
-        if (g_grip[1] > 0.5f) {
+        bool held = g_grip[1] > 0.5f;
+        if (held) {
+            if (up || down) g_grip_switched = true;
             if (up) right = true;
             if (down) left = true;
             up = down = false;
+        }
+        // on a gun with a launcher under it (SetGripFires) the right grip let go, the stick unused, fires it: the
+        // left trigger for a few of the game's reads. On letting go, so a hold to change weapons fires nothing
+        if (!held && g_grip_was_held && !g_grip_switched && g_grip_fires.load(std::memory_order_relaxed))
+            g_grip_pulse = kGripPulse;
+        if (!held) g_grip_switched = false;
+        g_grip_was_held = held;
+        if (g_grip_pulse > 0) {
+            g_grip_pulse--;
+            p.analog[6] = 0xFF;
         }
         p.rx = p.ry = 0;
     }
@@ -1008,6 +1065,26 @@ void Merge(int port, input::Pad& p) {
 }
 
 float TakeSnap() { return g_snap.exchange(0.0f); }
+
+void SetGunBack(float metres) { g_gun_back.store(metres, std::memory_order_relaxed); }
+
+void SetGunRest(float share) { g_gun_rest.store(share, std::memory_order_relaxed); }
+
+void SetGunSide(float metres) { g_gun_side.store(metres, std::memory_order_relaxed); }
+
+bool GunTurned() {
+    for (const auto& t : g_gun_turn)
+        if (t.load(std::memory_order_relaxed) != 0) return true;
+    return false;
+}
+
+void SetGunTurn(float pitch, float yaw, float roll) {
+    g_gun_turn[0].store(pitch, std::memory_order_relaxed);
+    g_gun_turn[1].store(yaw, std::memory_order_relaxed);
+    g_gun_turn[2].store(roll, std::memory_order_relaxed);
+}
+
+void SetGripFires(bool on) { g_grip_fires.store(on, std::memory_order_relaxed); }
 
 bool UiPad(input::Pad& out) {
     std::lock_guard lock(g_input_lock);
@@ -1053,6 +1130,12 @@ bool EyeTangents(float&, float&, float&, float&) { return false; }
 bool Aim(float&, float&) { return false; }
 void GunPass(bool) {}
 bool GunMatrix(bool, float*) { return false; }
+void SetGunBack(float) {}
+void SetGunTurn(float, float, float) {}
+void SetGunRest(float) {}
+void SetGunSide(float) {}
+bool GunTurned() { return false; }
+void SetGripFires(bool) {}
 void AimUsed(float, float) {}
 bool GunWorld(const float*, float*) { return false; }
 bool HandCamera(float*) { return false; }
