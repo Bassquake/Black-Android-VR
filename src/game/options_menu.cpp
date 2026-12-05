@@ -374,7 +374,9 @@ bool Inserted(X86Context& ctx, uint32_t root, uint32_t holder) {
     if (!h.split || !h.after_split) return true;
     size_t count = 0;
     const Row* list = app::rows::Controller(&count);
-    size_t n = std::min({app::rows::ControllerUnderVibration(), count, size_t(kSlots)});
+    // the pause menu's options have room for one: head shake, not left hand
+    constexpr size_t kRoom = 1;
+    size_t n = std::min({app::rows::ControllerUnderVibration(), count, kRoom});
     if (!n) return true;
     uint32_t split = Member(ctx, root, h.split);
     uint32_t next = Member(ctx, root, h.after_split);

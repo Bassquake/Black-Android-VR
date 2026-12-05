@@ -97,6 +97,7 @@ const app::GameInfo app::kGame = {
                 {"anti_aliasing", nullptr, &game::Opt().anti_aliasing},
                 {"headset_resolution", nullptr, &game::Opt().headset_resolution},
                 {"head_shake", &game::Opt().head_shake, nullptr},
+                {"left_hand", &game::Opt().left_hand, nullptr},
                 {"vibration_defaulted", &game::Opt().vibration_defaulted, nullptr},
                 {"hdr", &game::Opt().hdr, nullptr},
                 {"fmv_scale", nullptr, &game::Opt().fmv_scale},

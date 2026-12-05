@@ -259,7 +259,7 @@ enum RowId { kRenderResolution, kMaxFps, kVsync, kFpsCounter, kAniso, kReloadBlu
              kCheckUpdates, kTouchSensitivity, kLeftDeadzone, kRightDeadzone, kLeftSensitivity, kRightSensitivity,
              kScreenFilter, kGyroInvertX, kGyroInvertY, kUnlockLevels, kUnlockBlackOps, kTouchSkin, kCredit, kBloom,
              kFog, kAntiAliasing, kHdr, kEsp, kAimbot, kTouchStick, kDynamicRes, kDynamicTarget, kDynamicMin,
-             kDynamicMax, kDynamicHold, kAutoUpdate, kHeadsetResolution, kHeadShake };
+             kDynamicMax, kDynamicHold, kAutoUpdate, kHeadsetResolution, kHeadShake, kLeftHand };
 
 using rows::Kind;
 using rows::Row;
@@ -315,6 +315,7 @@ constexpr Row kTouchRows[] = {
 constexpr Row kControllerRows[] = {
 #ifdef BLACK_VR
     {Kind::Value, kHeadShake, "HEAD SHAKE"},
+    {Kind::Value, kLeftHand, "LEFT HAND"},
 #endif
     {Kind::Value, kLeftDeadzone, "LEFT STICK DEADZONE"},
     {Kind::Value, kRightDeadzone, "RIGHT STICK DEADZONE"},
@@ -414,6 +415,7 @@ bool* ToggleFlag(Settings& s, int id) {
         case kFpsCounter: return &o.fps_counter;
         case kReloadBlur: return &o.reload_blur;
         case kHeadShake: return &o.head_shake;
+        case kLeftHand: return &o.left_hand;
         case kBloom: return &o.bloom;
         case kFog: return &o.fog;
         case kHdr: return &o.hdr;
@@ -1068,7 +1070,7 @@ const rows::Row* rows::Controller(size_t* count) {
 
 size_t rows::ControllerUnderVibration() {
 #ifdef BLACK_VR
-    return 1;
+    return 2;  // head shake, left hand
 #else
     return 0;
 #endif

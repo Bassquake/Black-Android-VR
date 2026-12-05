@@ -85,7 +85,8 @@ std::atomic<float> g_used_yaw{0}, g_used_pitch{0};
 
 // hand aim: the right controller's aim space, its pose as the eye being drawn sees it (g_draw's time), and on the
 // render thread whether the draws are the first person models (GunPass)
-XrSpace g_hand_space = XR_NULL_HANDLE;
+XrSpace g_hand_space = XR_NULL_HANDLE;  // the gun hand's aim (Hands), one of g_aim_spaces
+XrSpace g_aim_spaces[2] = {};          // left, right
 XrPosef g_draw_hand{};
 bool g_draw_hand_ok = false;  // seen once: then kept, the last pose while it is not tracked
 bool g_draw_hand_tracked = false;
@@ -95,6 +96,7 @@ constexpr float kGunAnchor[3] = {0.12f, -0.10f, 0.33f};
 // then, after the gun's own turn (SetGunTurn), the gun that much to the right on the hand: so a turned gun moves the
 // same way as the rest
 constexpr float kGunSide = 0.04f;
+constexpr float kLeftHandShift = 0.05f;  // metres right, in the left hand: the guns sit on its controller (user-tuned)
 std::atomic<float> g_gun_back{0.0f};
 std::atomic<float> g_gun_turn[3] = {0.0f, 0.0f, 0.0f};  // SetGunTurn: pitch, yaw, roll, degrees
 std::atomic<float> g_gun_rest{1.0f};
@@ -123,7 +125,12 @@ constexpr float kScreenDrop = 0.15f;
 
 // actions: the console pad's controls on the Touch controllers
 XrActionSet g_set = XR_NULL_HANDLE;
-enum Act { kMove, kLook, kFire, kAim, kA, kB, kX, kY, kGripL, kGripR, kThumbL, kThumbR, kMenu, kHandPose, kActs };
+// each a part both controllers have, read for one hand (Left Hand swaps which does what); the menu button the left's
+// alone. Lower and upper: A and B on the right, X and Y on the left
+enum Act { kStick, kTrigger, kLower, kUpper, kGrip, kThumb, kMenu, kHandPose, kActs };
+
+// the hand that holds the gun, aims, fires and looks: 0 left with the Left Hand option, else 1 right; the other moves
+int GunHand() { return game::Opt().left_hand ? 0 : 1; }
 XrAction g_act[kActs] = {};
 XrAction g_haptic = XR_NULL_HANDLE;
 XrPath g_hand[2] = {};  // left, right
@@ -234,21 +241,15 @@ bool CreateActions() {
         const char* binding;
     };
     const Def defs[] = {
-        {kMove, "move", XR_ACTION_TYPE_VECTOR2F_INPUT, "/user/hand/left/input/thumbstick"},
-        {kLook, "look", XR_ACTION_TYPE_VECTOR2F_INPUT, "/user/hand/right/input/thumbstick"},
-        {kFire, "fire", XR_ACTION_TYPE_FLOAT_INPUT, "/user/hand/right/input/trigger/value"},
-        {kAim, "aim", XR_ACTION_TYPE_FLOAT_INPUT, "/user/hand/left/input/trigger/value"},
-        {kA, "button_a", XR_ACTION_TYPE_BOOLEAN_INPUT, "/user/hand/right/input/a/click"},
-        {kB, "button_b", XR_ACTION_TYPE_BOOLEAN_INPUT, "/user/hand/right/input/b/click"},
-        {kX, "button_x", XR_ACTION_TYPE_BOOLEAN_INPUT, "/user/hand/left/input/x/click"},
-        {kY, "button_y", XR_ACTION_TYPE_BOOLEAN_INPUT, "/user/hand/left/input/y/click"},
-        {kGripL, "grip_left", XR_ACTION_TYPE_FLOAT_INPUT, "/user/hand/left/input/squeeze/value"},
-        {kGripR, "grip_right", XR_ACTION_TYPE_FLOAT_INPUT, "/user/hand/right/input/squeeze/value"},
-        {kThumbL, "thumb_left", XR_ACTION_TYPE_BOOLEAN_INPUT, "/user/hand/left/input/thumbstick/click"},
-        {kThumbR, "thumb_right", XR_ACTION_TYPE_BOOLEAN_INPUT, "/user/hand/right/input/thumbstick/click"},
-        {kMenu, "menu", XR_ACTION_TYPE_BOOLEAN_INPUT, "/user/hand/left/input/menu/click"},
-        // the right hand's aim: where the gun points, and the game camera with it
-        {kHandPose, "hand_aim", XR_ACTION_TYPE_POSE_INPUT, "/user/hand/right/input/aim/pose"},
+        {kStick, "stick", XR_ACTION_TYPE_VECTOR2F_INPUT, "input/thumbstick"},
+        {kTrigger, "trigger", XR_ACTION_TYPE_FLOAT_INPUT, "input/trigger/value"},
+        {kLower, "button_lower", XR_ACTION_TYPE_BOOLEAN_INPUT, nullptr},
+        {kUpper, "button_upper", XR_ACTION_TYPE_BOOLEAN_INPUT, nullptr},
+        {kGrip, "grip", XR_ACTION_TYPE_FLOAT_INPUT, "input/squeeze/value"},
+        {kThumb, "thumb", XR_ACTION_TYPE_BOOLEAN_INPUT, "input/thumbstick/click"},
+        {kMenu, "menu", XR_ACTION_TYPE_BOOLEAN_INPUT, nullptr},
+        // a hand's aim: where the gun points, and the game camera with it
+        {kHandPose, "hand_aim", XR_ACTION_TYPE_POSE_INPUT, "input/aim/pose"},
     };
     std::vector<XrActionSuggestedBinding> bindings;
     for (const Def& d : defs) {
@@ -256,8 +257,16 @@ bool CreateActions() {
         ai.actionType = d.type;
         std::strcpy(ai.actionName, d.name);
         std::strcpy(ai.localizedActionName, d.name);
+        ai.countSubactionPaths = 2;
+        ai.subactionPaths = g_hand;
         if (!Check(xrCreateAction(g_set, &ai, &g_act[d.act]), "xrCreateAction")) return false;
-        bindings.push_back({g_act[d.act], Path(d.binding)});
+        const char* side[2] = {"/user/hand/left/", "/user/hand/right/"};
+        const char* own[2] = {d.binding, d.binding};
+        if (d.act == kLower) own[0] = "input/x/click", own[1] = "input/a/click";
+        if (d.act == kUpper) own[0] = "input/y/click", own[1] = "input/b/click";
+        if (d.act == kMenu) own[0] = "input/menu/click", own[1] = nullptr;
+        for (int h = 0; h < 2; h++)
+            if (own[h]) bindings.push_back({g_act[d.act], Path((std::string(side[h]) + own[h]).c_str())});
     }
     XrActionCreateInfo hi{XR_TYPE_ACTION_CREATE_INFO};
     hi.actionType = XR_ACTION_TYPE_VIBRATION_OUTPUT;
@@ -427,7 +436,7 @@ void PrepareNext() {
                    (hand.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT);
     if (tracked) g_draw_hand = hand.pose;
     if (tracked != g_draw_hand_tracked)
-        LOGR("xr: right controller %s", tracked ? "tracked" : "not tracked: kept where it was last seen");
+        LOGR("xr: gun controller %s", tracked ? "tracked" : "not tracked: kept where it was last seen");
     g_draw_hand_tracked = tracked;
     g_draw_hand_ok = g_draw_hand_ok || tracked;
 }
@@ -462,6 +471,10 @@ void HandFromRest(const XrPosef& hand_in_camera, bool left_handed, float g[16]) 
     float deg[3];
     float share = g_gun_rest.load(std::memory_order_relaxed);
     for (int i = 0; i < 3; i++) deg[i] = g_gun_turn[i].load(std::memory_order_relaxed) * share;
+    // in the left hand the gun's turn and its move across mirrored: a turn to the right one to the left
+    float across = GunHand() == 0 ? -1.0f : 1.0f;
+    deg[1] *= across;
+    deg[2] *= across;
     const float k = 3.14159265f / 180;
     float cp = std::cos(deg[0] * k), sp = std::sin(deg[0] * k), cy = std::cos(deg[1] * k), sy = std::sin(deg[1] * k);
     float cr = std::cos(deg[2] * k), sr = std::sin(deg[2] * k);
@@ -481,7 +494,8 @@ void HandFromRest(const XrPosef& hand_in_camera, bool left_handed, float g[16]) 
     float turn[16] = {};
     for (int i = 0; i < 3; i++)
         for (int j = 0; j < 3; j++) turn[i * 4 + j] = sz[i] * rot[j][i] * sz[j];
-    turn[12] = kGunSide + g_gun_side.load(std::memory_order_relaxed);
+    turn[12] = across * (kGunSide + g_gun_side.load(std::memory_order_relaxed));
+    if (across < 0) turn[12] += kLeftHandShift;
     turn[15] = 1;
     float hand[16], a[16];
     PoseMatrix(hand_in_camera, left_handed, hand);
@@ -748,21 +762,25 @@ void PollEvents() {
     }
 }
 
-float Float(Act a) {
+// a part of one hand: 0 left, 1 right
+float Float(Act a, int hand) {
     XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
     gi.action = g_act[a];
+    gi.subactionPath = g_hand[hand];
     XrActionStateFloat s{XR_TYPE_ACTION_STATE_FLOAT};
     return XR_SUCCEEDED(xrGetActionStateFloat(g_session, &gi, &s)) && s.isActive ? s.currentState : 0.0f;
 }
-bool Bool(Act a) {
+bool Bool(Act a, int hand) {
     XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
     gi.action = g_act[a];
+    gi.subactionPath = g_hand[hand];
     XrActionStateBoolean s{XR_TYPE_ACTION_STATE_BOOLEAN};
     return XR_SUCCEEDED(xrGetActionStateBoolean(g_session, &gi, &s)) && s.isActive && s.currentState;
 }
-XrVector2f Stick(Act a) {
+XrVector2f Stick(Act a, int hand) {
     XrActionStateGetInfo gi{XR_TYPE_ACTION_STATE_GET_INFO};
     gi.action = g_act[a];
+    gi.subactionPath = g_hand[hand];
     XrActionStateVector2f s{XR_TYPE_ACTION_STATE_VECTOR2F};
     return XR_SUCCEEDED(xrGetActionStateVector2f(g_session, &gi, &s)) && s.isActive ? s.currentState : XrVector2f{};
 }
@@ -775,8 +793,10 @@ void ApplyRumble() {
     uint16_t want[2];
     {
         std::lock_guard lock(g_input_lock);
-        want[0] = g_focused ? g_rumble[0] : 0;
-        want[1] = g_focused ? g_rumble[1] : 0;
+        // the game's right motor the gun hand's, its left the other's (mirrored with Left Hand)
+        int gun = GunHand();
+        want[gun] = g_focused ? g_rumble[1] : 0;
+        want[1 - gun] = g_focused ? g_rumble[0] : 0;
     }
     for (int h = 0; h < 2; h++) {
         XrHapticActionInfo hi{XR_TYPE_HAPTIC_ACTION_INFO};
@@ -804,33 +824,38 @@ void SyncInput() {
     if (xrSyncActions(g_session, &si) != XR_SUCCESS) return;  // not focused: XR_SESSION_NOT_FOCUSED
     input::Pad p;
     p.connected = true;
-    XrVector2f move = Stick(kMove), look = Stick(kLook);
+    // mirrored with Left Hand: the gun hand looks, fires and has A and B's places, the other moves, aims, X and Y
+    int gun = GunHand(), other = 1 - gun;
+    g_hand_space = g_aim_spaces[gun];
+    XrVector2f move = Stick(kStick, other), look = Stick(kStick, gun);
     p.lx = Axis(move.x);
     p.ly = Axis(move.y);  // OpenXR's y is up, as the pad's
     p.rx = Axis(look.x);
     p.ry = Axis(look.y);
     // A B X Y black white left trigger right trigger
-    p.analog[0] = Bool(kA) ? 0xFF : 0;
-    p.analog[1] = Bool(kB) ? 0xFF : 0;
-    p.analog[2] = Bool(kX) ? 0xFF : 0;
-    p.analog[3] = Bool(kY) ? 0xFF : 0;
+    p.analog[0] = Bool(kLower, gun) ? 0xFF : 0;
+    p.analog[1] = Bool(kUpper, gun) ? 0xFF : 0;
+    p.analog[2] = Bool(kLower, other) ? 0xFF : 0;
+    p.analog[3] = Bool(kUpper, other) ? 0xFF : 0;
     // the grips are no buttons of the game's (the left grip's White skipped the music track): the left one is the
     // menu button's shift, the right one the stick's up and down onto the weapons in play (Merge)
     p.analog[4] = p.analog[5] = 0;
-    float grip_l = Float(kGripL), grip_r = Float(kGripR);
-    p.analog[6] = Analog(Float(kAim));
-    p.analog[7] = Analog(Float(kFire));
+    // grip_l, grip_r: the other hand's and the gun hand's
+    float grip_l = Float(kGrip, other), grip_r = Float(kGrip, gun);
+    p.analog[6] = Analog(Float(kTrigger, other));
+    p.analog[7] = Analog(Float(kTrigger, gun));
     // dpad up/down/left/right, start, back, left thumb, right thumb: the menu button is start, held with the left
     // grip it is back
-    bool menu = Bool(kMenu), grip = grip_l > 0.5f;
+    bool menu = Bool(kMenu, 0), grip = grip_l > 0.5f;
     if (menu && !grip) p.buttons |= 1 << 4;
     if (menu && grip) p.buttons |= 1 << 5;
     // both thumbsticks clicked together: the settings panel (cheats, weapons), which the keyboard has on F10
-    bool both = Bool(kThumbL) && Bool(kThumbR);
+    bool thumb_l = Bool(kThumb, other), thumb_r = Bool(kThumb, gun);
+    bool both = thumb_l && thumb_r;
     if (both && !g_panel_combo) app::ToggleMenu();
     g_panel_combo = both;
-    if (Bool(kThumbL) && !both) p.buttons |= 1 << 6;
-    if (Bool(kThumbR) && !both) p.buttons |= 1 << 7;
+    if (thumb_l && !both) p.buttons |= 1 << 6;
+    if (thumb_r && !both) p.buttons |= 1 << 7;
     std::lock_guard lock(g_input_lock);
     g_pad = p;
     g_grip[0] = grip_l;
@@ -909,7 +934,11 @@ bool StartSession(VkInstance instance, VkPhysicalDevice pd, VkDevice dev, uint32
     XrActionSpaceCreateInfo as{XR_TYPE_ACTION_SPACE_CREATE_INFO};
     as.action = g_act[kHandPose];
     as.poseInActionSpace.orientation.w = 1;
-    if (!Check(xrCreateActionSpace(g_session, &as, &g_hand_space), "xrCreateActionSpace")) return false;
+    for (int h = 0; h < 2; h++) {
+        as.subactionPath = g_hand[h];
+        if (!Check(xrCreateActionSpace(g_session, &as, &g_aim_spaces[h]), "xrCreateActionSpace")) return false;
+    }
+    g_hand_space = g_aim_spaces[GunHand()];
     return CreateScreen();
 }
 
