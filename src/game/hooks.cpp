@@ -497,6 +497,20 @@ struct AimSwap {
     }
 };
 
+// a saved profile ([esp+4]) into the game's settings: its Vibration at +0x3C to the game's
+// profile byte +0x20168. The headset's first profile gets it On
+constexpr uint32_t kSavedVibration = 0x3C;
+X86_EXTERN_FUNC(__imp__sub_001FB300);
+X86_FUNC(sub_001FB300) {
+    uint32_t saved = R32(ctx.esp + 4);
+    if (xr::kEnabled && saved && !game::Opt().vibration_defaulted) {
+        G<uint8_t>(saved + kSavedVibration) = 1;
+        game::Opt().vibration_defaulted = true;
+        app::Save();
+    }
+    __imp__sub_001FB300(ctx, base);
+}
+
 // what a weapon points at (edi): a ray from its owner's eye along the camera's forward, the hit point to +0x10 and
 // what it hit to +0x04 (the crosshair turns red on an enemy). Cast along the hand, the point and target kept
 X86_EXTERN_FUNC(__imp__sub_001DC910);
