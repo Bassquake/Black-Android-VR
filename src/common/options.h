@@ -31,6 +31,7 @@ struct Options {
     bool fog = true;
     // the headset (the quest flavor): its eye images, percent of the size it recommends, from the next start
     uint32_t headset_resolution = kHeadsetDefaults ? 130 : 100;
+    bool head_shake = true;  // the headset: the view kicked by the player's shots (off can spare a queasy stomach)
     uint32_t anti_aliasing = 0;  // 0 off, 1 FXAA as the frame goes onto the screen, 2 SSAA: twice the resolution
     bool hdr = false;  // a tone map that brings back the colours the console's overbright look burns out
     uint32_t draw_distance = 1;  // times the game's LOD and draw distances

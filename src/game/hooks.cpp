@@ -359,9 +359,11 @@ X86_FUNC(sub_001D2860) {
 }
 
 // Recoil dies away by a factor a frame. ebx the player: the kick a shot leaves (0x1EFE58) is spent here before
-// it reaches the view, the cheat makes it nothing
+// it reaches the view, the cheat makes it nothing. So does the headset's head shake turned off: the view the eyes
+// see kicked, not the head
 void RecoilDecay(X86Context& ctx, uint8_t*) {
-    bool none = game::Opt().no_recoil && ctx.ebx == Player();
+    bool still = xr::kEnabled && !game::Opt().head_shake;
+    bool none = (game::Opt().no_recoil || still) && ctx.ebx == Player();
     ctx.xmm[0].f[0] = none ? 0.0f : std::pow(ctx.xmm[0].f[0], FrameShare());
 }
 

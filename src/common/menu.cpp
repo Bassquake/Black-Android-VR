@@ -259,7 +259,7 @@ enum RowId { kRenderResolution, kMaxFps, kVsync, kFpsCounter, kAniso, kReloadBlu
              kCheckUpdates, kTouchSensitivity, kLeftDeadzone, kRightDeadzone, kLeftSensitivity, kRightSensitivity,
              kScreenFilter, kGyroInvertX, kGyroInvertY, kUnlockLevels, kUnlockBlackOps, kTouchSkin, kCredit, kBloom,
              kFog, kAntiAliasing, kHdr, kEsp, kAimbot, kTouchStick, kDynamicRes, kDynamicTarget, kDynamicMin,
-             kDynamicMax, kDynamicHold, kAutoUpdate, kHeadsetResolution };
+             kDynamicMax, kDynamicHold, kAutoUpdate, kHeadsetResolution, kHeadShake };
 
 using rows::Kind;
 using rows::Row;
@@ -270,6 +270,7 @@ constexpr Row kGraphicsRows[] = {
     {Kind::Value, kRenderResolution, "RENDER RESOLUTION"},
 #ifdef BLACK_VR
     {Kind::Value, kHeadsetResolution, "HEADSET RESOLUTION"},
+    {Kind::Value, kHeadShake, "HEAD SHAKE"},
 #endif
     {Kind::Value, kFov, "FIELD OF VIEW"},
     {Kind::Value, kViewmodelFov, "VIEWMODEL FIELD OF VIEW"},
@@ -409,6 +410,7 @@ bool* ToggleFlag(Settings& s, int id) {
         case kVsync: return &s.vsync;
         case kFpsCounter: return &o.fps_counter;
         case kReloadBlur: return &o.reload_blur;
+        case kHeadShake: return &o.head_shake;
         case kBloom: return &o.bloom;
         case kFog: return &o.fog;
         case kHdr: return &o.hdr;
