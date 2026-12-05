@@ -87,6 +87,7 @@ std::atomic<float> g_used_yaw{0}, g_used_pitch{0};
 // render thread whether the draws are the first person models (GunPass)
 XrSpace g_hand_space = XR_NULL_HANDLE;  // the gun hand's aim (Hands), one of g_aim_spaces
 XrSpace g_aim_spaces[2] = {};          // left, right
+std::atomic<bool> g_two_hands{false};  // the other hand's grip held: the gun points at it (LocateGun)
 XrPosef g_draw_hand{};
 bool g_draw_hand_ok = false;  // seen once: then kept, the last pose while it is not tracked
 bool g_draw_hand_tracked = false;
@@ -370,6 +371,59 @@ XrVector3f QRotate(const XrQuaternionf& q, const XrVector3f& v) {
     return {r.x, r.y, r.z};
 }
 
+// two-handed: the gun hand's pose turned to point at the other hand (its aim pose), its roll kept as near the gun
+// hand's as that allows. Unchanged when the hands are too close to give a direction
+constexpr float kTwoHandsNearest = 0.08f;  // metres
+XrPosef PointAt(const XrPosef& gun, const XrVector3f& other) {
+    XrVector3f d{other.x - gun.position.x, other.y - gun.position.y, other.z - gun.position.z};
+    float len = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+    if (len < kTwoHandsNearest) return gun;
+    // the pose's axes: z back from ahead, y up as the gun hand's, x across them
+    XrVector3f z{-d.x / len, -d.y / len, -d.z / len};
+    XrVector3f up = QRotate(gun.orientation, {0, 1, 0});
+    XrVector3f x{up.y * z.z - up.z * z.y, up.z * z.x - up.x * z.z, up.x * z.y - up.y * z.x};
+    float xl = std::sqrt(x.x * x.x + x.y * x.y + x.z * x.z);
+    if (xl < 1e-4f) return gun;
+    x = {x.x / xl, x.y / xl, x.z / xl};
+    XrVector3f y{z.y * x.z - z.z * x.y, z.z * x.x - z.x * x.z, z.x * x.y - z.y * x.x};
+    // the rotation's columns x, y, z to a quaternion
+    float m00 = x.x, m11 = y.y, m22 = z.z, tr = m00 + m11 + m22;
+    XrQuaternionf q;
+    if (tr > 0) {
+        float k = std::sqrt(tr + 1) * 2;
+        q = {(y.z - z.y) / k, (z.x - x.z) / k, (x.y - y.x) / k, k / 4};
+    } else if (m00 > m11 && m00 > m22) {
+        float k = std::sqrt(1 + m00 - m11 - m22) * 2;
+        q = {k / 4, (y.x + x.y) / k, (z.x + x.z) / k, (y.z - z.y) / k};
+    } else if (m11 > m22) {
+        float k = std::sqrt(1 + m11 - m00 - m22) * 2;
+        q = {(y.x + x.y) / k, k / 4, (z.y + y.z) / k, (z.x - x.z) / k};
+    } else {
+        float k = std::sqrt(1 + m22 - m00 - m11) * 2;
+        q = {(z.x + x.z) / k, (z.y + y.z) / k, k / 4, (x.y - y.x) / k};
+    }
+    XrPosef out = gun;
+    out.orientation = q;
+    return out;
+}
+
+// the gun hand's pose at a time, pointed at the other hand while its grip is held (two-handed), both tracked
+bool LocateGun(XrTime when, XrPosef& pose) {
+    XrSpaceLocation hand{XR_TYPE_SPACE_LOCATION};
+    auto valid = [](const XrSpaceLocation& l) {
+        return (l.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) &&
+               (l.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT);
+    };
+    if (!g_hand_space || xrLocateSpace(g_hand_space, g_local, when, &hand) != XR_SUCCESS || !valid(hand)) return false;
+    pose = hand.pose;
+    if (!g_two_hands.load(std::memory_order_relaxed)) return true;
+    int other = 1 - GunHand();
+    XrSpaceLocation off{XR_TYPE_SPACE_LOCATION};
+    if (g_aim_spaces[other] && xrLocateSpace(g_aim_spaces[other], g_local, when, &off) == XR_SUCCESS && valid(off))
+        pose = PointAt(hand.pose, off.pose.position);
+    return true;
+}
+
 void Rotation(const XrQuaternionf& q, float r[3][3]) {
     float x = q.x, y = q.y, z = q.z, w = q.w;
     r[0][0] = 1 - 2 * (y * y + z * z), r[0][1] = 2 * (x * y - z * w), r[0][2] = 2 * (x * z + y * w);
@@ -430,11 +484,9 @@ void PrepareNext() {
     g_draw = v[g_eye];
     // a controller held still a while stops being tracked: the hand stays where it was last seen, so the gun keeps
     // to it and the game's own first person models (arms, the gun at rest) do not come back
-    XrSpaceLocation hand{XR_TYPE_SPACE_LOCATION};
-    bool tracked = g_hand_space && xrLocateSpace(g_hand_space, g_local, li.displayTime, &hand) == XR_SUCCESS &&
-                   (hand.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) &&
-                   (hand.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT);
-    if (tracked) g_draw_hand = hand.pose;
+    XrPosef hand;
+    bool tracked = LocateGun(li.displayTime, hand);
+    if (tracked) g_draw_hand = hand;
     if (tracked != g_draw_hand_tracked)
         LOGR("xr: gun controller %s", tracked ? "tracked" : "not tracked: kept where it was last seen");
     g_draw_hand_tracked = tracked;
@@ -538,11 +590,9 @@ bool Aim(float& yaw, float& pitch) {
     // effects and the shots (HandDirection)
     XrTime when = t + 2 * g_period;
     // untracked (held still a while): where it was last seen, as the drawn hand
-    XrSpaceLocation hand{XR_TYPE_SPACE_LOCATION};
-    bool tracked = xrLocateSpace(g_hand_space, g_local, when, &hand) == XR_SUCCESS &&
-                   (hand.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) &&
-                   (hand.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT);
-    if (tracked) g_aim_pose = hand.pose;
+    XrPosef hand;
+    bool tracked = LocateGun(when, hand);
+    if (tracked) g_aim_pose = hand;
     g_aim_ok = g_aim_ok || tracked;
     XrSpaceLocation loc{XR_TYPE_SPACE_LOCATION};
     if (xrLocateSpace(g_head, g_local, when, &loc) != XR_SUCCESS ||
@@ -859,6 +909,8 @@ void SyncInput() {
     std::lock_guard lock(g_input_lock);
     g_pad = p;
     g_grip[0] = grip_l;
+    // the other hand's grip held: the gun two-handed, its barrel pointed at that hand
+    g_two_hands.store(grip_l > 0.5f, std::memory_order_relaxed);
     g_grip[1] = grip_r;
 }
 
