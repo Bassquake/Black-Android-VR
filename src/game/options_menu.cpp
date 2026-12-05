@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <iterator>
 #include <string>
 #include <utility>
@@ -85,6 +86,13 @@ struct Host {
     float drop;
     const char* first;         // the first and last button objects of its ring
     const char* last;
+    const char* split;         // the stock button the first sticks' rows go under (ControllerUnderVibration), null for
+                               // none; the last button's text (under) moves down past them
+    const char* split_text;    // the split's text: ours go a row under it each, the gap the page leaves under it after
+    const char* choice[2];     // its ON and OFF texts, the chosen lit: ours under the split show theirs the same way
+    // a page with our buttons: the stock button after the split, and the clips that move down with it and those under
+    const char* after_split;
+    const char* moves[4];
     int entries;               // our buttons; one opens both pages, none puts the sticks' rows under its own
     // the rows, from the stock button
     float pitch;
@@ -97,18 +105,21 @@ struct Host {
 };
 constexpr Host kHosts[] = {
     {"OptionsMenuXbox", "TextAnim", "_level4.Main.TextAnim.ControllerSetup_Text", "Playerprofile_Text", 25.0f,
-     "controllerButton", "Playerprofile", kEntries, 25.0f, -37.0f, 185.0f, 0.9f, nullptr,
+     "controllerButton", "Playerprofile", nullptr, nullptr, {}, nullptr, {}, kEntries, 25.0f, -37.0f, 185.0f, 0.9f, nullptr,
      {"ControllerSetup_Text", "SoundSetup_Text", "PictureSetup_Text", "Playerprofile_Text"},
      {1.0f, 245.0f, 445.0f, -5.0f}},
     {"PauseMenuOptionXbox", nullptr, "_level4.Main.ToggleCrouch", "ToggleCrouch", 222.0f,
-     "toggleCrouchButton", "musicVolumeButton", 1, 27.0f, 0.0f, 245.0f, 1.0f, "$FE_SELECT",
+     "toggleCrouchButton", "musicVolumeButton", "vibrationButton", "Vibration",
+     {"VibrationOn_Text", "VibrationOff_Text"}, "sfxVolumeButton",
+     {"SFXVolume", "Sound_Volume", "MusicVolume", "Music_Volume"}, 1, 27.0f, 0.0f, 245.0f, 1.0f, "$FE_SELECT",
      {"ToggleCrouch", "ToggleCrouchOn_Text", "ToggleCrouchOff_Text", "InvertLook", "InvertLookOn_Text",
       "InvertLookOff_Text", "Vibration", "VibrationOn_Text", "VibrationOff_Text", "SFXVolume", "Sound_Volume",
       "MusicVolume", "Music_Volume"},
      {1.4f, 343.55f, 443.55f, 168.35f}},
     // the bar taken from the page as it first rests
     {"ControllerSetup", "TextAnim", "_level4.Main.TextAnim.Vibration_Text", "ManuallyConfigure_Text", 25.0f,
-     "toggleCrouchButton", "manuallyConfigureButton", 0, 25.0f, 0.0f, 215.0f, 1.0f, nullptr, {}, {}},
+     "toggleCrouchButton", "manuallyConfigureButton", "vibrationButton", "Vibration_Text",
+     {"VibrationOn_Text", "VibrationOff_Text"}, nullptr, {}, 0, 25.0f, 0.0f, 215.0f, 1.0f, nullptr, {}, {}},
 };
 
 // a text the page shows from here: its string id, the text, the data of the field showing it
@@ -149,6 +160,21 @@ struct Page {
     int capture = 0;  // a key binding: 1 the keys come up, 2 the next key binds or Escape leaves, 3 they come up again
     size_t bind = 0;  // its row
     bool extra = false;  // the sticks' rows under the page's own buttons
+    size_t split = 0;    // how many of them go above the last stock button, which moves down past them
+    float lead_at[2] = {};  // the last stock button's place as the page puts it, where it moves from
+    float lead_put[2] = {};  // and where it was put
+    // a page with our buttons: rows of its own in the stock ring, under the split (inserted of them), the stock clips
+    // under them moved down: where the page last put each and where it was put from here
+    size_t inserted = 0;
+    uint32_t split_text = 0;  // the split's text, which ours go under
+    // ours under it as an ON and an OFF beside each other, copies of the split's (choice rows: split or inserted)
+    uint32_t choice_stock[2] = {};
+    uint32_t choice[kSlots][2] = {};
+    int lit = 0;  // which of the split's is lit, the last time one rested lit
+    bool stretched = false;  // the bar stretched on one of them
+    uint32_t moved[4] = {};
+    float moved_at[4][2] = {};
+    float moved_put[4][2] = {};
     Bar bar{};           // the page's own bar, read once it rests, where the host has none
     bool bar_seen = false;
     std::string back;  // the credits: the title menu that opened them, their back
@@ -188,10 +214,13 @@ void Write(Field& f, const std::string& text) {
 }
 
 // a copy of the stock button beside it, stopped
-uint32_t Copy(X86Context& ctx, uint32_t holder, const char* name, int depth) {
+uint32_t Copy(X86Context& ctx, uint32_t holder, const char* name, int depth, const char* from = nullptr) {
     char number[12];
     std::snprintf(number, sizeof(number), "%d", depth);
-    ctx.eax = Text(g_page.host->button);
+    // another clip beside the stock button: its path, the button's with the clip's name
+    std::string path = g_page.host->button;
+    if (from) path = path.substr(0, path.rfind('.') + 1) + from;
+    ctx.eax = Text(path.c_str());
     CallGuest(ctx, flash::kCall, {Text("duplicateMovieClip"), 0, 2, Text(name), Text(number)});
     uint32_t clip = Member(ctx, holder, name);
     if (flash::Type(clip) != flash::kSprite) return 0;
@@ -204,20 +233,121 @@ void Hide(uint32_t clip) {
     if (flash::IsClip(clip)) W32(clip + flash::kClipFlags, R32(clip + flash::kClipFlags) & ~flash::kClipShown);
 }
 
-// ours keep their places from a stock clip, which the page slides and fades in: x, y, then its colours
-void Follow(const Page& p) {
+// a row of ours shown as the split's ON and OFF
+bool IsChoice(const Page& p, size_t i) { return i < size_t(kSlots) && p.choice[i][0] && p.choice[i][1]; }
+
+// a clip's look as another's, a copy of the same clip: its parts' places and colours (the lit text is the parts'),
+// its own colours; its own place left
+void CopyLook(uint32_t to, uint32_t from) {
+    constexpr uint32_t kMatrixAndColours = 0x38;
+    std::memcpy(HostPtr(to + flash::kClipColours), HostPtr(from + flash::kClipColours), flash::kColoursSize);
+    std::function<void(uint32_t, uint32_t, int)> parts = [&parts](uint32_t a, uint32_t b, int depth) {
+        if (depth > 4) return;
+        uint32_t x = flash::FirstChild(a), y = flash::FirstChild(b);
+        for (int left = 64; x && y && left; left--, x = R32(x + flash::kClipNext), y = R32(y + flash::kClipNext)) {
+            std::memcpy(HostPtr(x + flash::kClipMatrix), HostPtr(y + flash::kClipMatrix), kMatrixAndColours);
+            parts(x, y, depth + 1);
+        }
+    };
+    parts(to, from, 0);
+}
+
+// the choice rows' ON and OFF under the split's, the chosen lit as the split's lit one is
+void FollowChoices(Page& p) {
+    constexpr uint32_t kLitFrame = 9;  // where a choice's text rests lit, 0 unlit
+    if (!flash::IsClip(p.choice_stock[0]) || !flash::IsClip(p.choice_stock[1])) return;
+    for (int k = 0; k < 2; k++) {
+        uint32_t data = R32(p.choice_stock[k] + flash::kClipData);
+        if (data && data != flash::kNoData && R32(data + flash::kDataFrame) == kLitFrame) p.lit = k;
+    }
+    for (size_t i = 0; i < size_t(kSlots); i++) {
+        if (!IsChoice(p, i) || !p.rows[i]) continue;
+        int chosen = app::rows::Value(*p.rows[i]) == "ON" ? 0 : 1;
+        for (int k = 0; k < 2; k++) {
+            uint32_t ours = p.choice[i][k], stock = p.choice_stock[k];
+            G<float>(ours + flash::kClipX) = G<float>(stock + flash::kClipX);
+            G<float>(ours + flash::kClipY) = G<float>(stock + flash::kClipY) + p.host->pitch * float(i + 1);
+            CopyLook(ours, p.choice_stock[k == chosen ? p.lit : 1 - p.lit]);
+        }
+    }
+}
+
+// a choice row's ON and OFF, copies of the split's (beside the stock button)
+bool MakeChoice(X86Context& ctx, uint32_t holder, Page& p, size_t i) {
     const Host& h = *p.host;
+    if (!h.choice[0] || !h.choice[1]) return true;
+    constexpr int kChoiceDepth = kDepth + 8 * kSlots + 4;
+    for (int k = 0; k < 2; k++) {
+        p.choice_stock[k] = Member(ctx, holder, h.choice[k]);
+        if (!flash::IsClip(p.choice_stock[k])) return false;
+        char name[16];
+        std::snprintf(name, sizeof(name), "RC_C%d%d", int(i), k);
+        if (!(p.choice[i][k] = Copy(ctx, holder, name, kChoiceDepth + 2 * int(i) + k, h.choice[k]))) return false;
+    }
+    return true;
+}
+
+// ours keep their places from a stock clip, which the page slides and fades in: x, y, then its colours
+void Follow(Page& p) {
+    const Host& h = *p.host;
+    // row i of ours under the split's text, from the lead's place; else in the place of the first clip moved down
+    auto under_split = [&p, &h](size_t i, float otherwise) {
+        if (!flash::IsClip(p.split_text)) return otherwise;
+        return G<float>(p.split_text + flash::kClipY) + h.pitch * float(i + 1) - p.lead_at[1];
+    };
+    // the last stock button moved down past the sticks' rows that go above it: from where the page last put it, a
+    // place it did not get from here, so the page's slide and fade still lead it
+    float* lead[2] = {&G<float>(p.lead + flash::kClipX), &G<float>(p.lead + flash::kClipY)};
+    for (int k = 0; k < 2; k++)
+        if (!p.split || *lead[k] != p.lead_put[k]) p.lead_at[k] = *lead[k];
     auto follow = [&p](uint32_t clip, float x, float y) {
         if (!clip) return;
-        G<float>(clip + flash::kClipX) = G<float>(p.lead + flash::kClipX) + x;
-        G<float>(clip + flash::kClipY) = G<float>(p.lead + flash::kClipY) + y;
+        G<float>(clip + flash::kClipX) = p.lead_at[0] + x;
+        G<float>(clip + flash::kClipY) = p.lead_at[1] + y;
         std::memcpy(HostPtr(clip + flash::kClipColours), HostPtr(p.lead + flash::kClipColours), flash::kColoursSize);
     };
-    for (int i = 0; i < kEntries; i++) follow(p.entry[i], 0.0f, h.drop + h.pitch * float(i));
-    // the sticks' rows go under the stock clip, the others in its place
+    // how far the stock clips after ours move down: right under ours when they go under the split's text (the gap
+    // the page leaves under it closed), else a row each of ours
+    auto shift = [&p, &h](size_t n, float next) {
+        if (!flash::IsClip(p.split_text)) return h.pitch * float(n);
+        return G<float>(p.split_text + flash::kClipY) + h.pitch * float(n + 1) - next;
+    };
+    // the stock clips under the split, from where the page last put them
+    for (int m = 0; m < 4 && p.inserted; m++) {
+        if (!p.moved[m]) continue;
+        for (int k = 0; k < 2; k++) {
+            float at = G<float>(p.moved[m] + (k ? flash::kClipY : flash::kClipX));
+            if (at != p.moved_put[m][k]) p.moved_at[m][k] = at;
+        }
+    }
+    float pushed = p.inserted ? shift(p.inserted, p.moved_at[0][1]) : 0.0f;
+    for (int i = 0; i < kEntries; i++) follow(p.entry[i], 0.0f, h.drop + pushed + h.pitch * float(i));
+    if (p.inserted) {
+        // they move down past ours, in the place of the first of them
+        for (int m = 0; m < 4; m++) {
+            if (!p.moved[m]) continue;
+            float* at[2] = {&G<float>(p.moved[m] + flash::kClipX), &G<float>(p.moved[m] + flash::kClipY)};
+            p.moved_put[m][0] = *at[0] = p.moved_at[m][0];
+            p.moved_put[m][1] = *at[1] = p.moved_at[m][1] + pushed;
+        }
+        float y0 = p.moved_at[0][1] - p.lead_at[1];
+        for (size_t i = 0; i < p.inserted; i++) {
+            float y = under_split(i, y0 + h.pitch * float(i));
+            follow(p.name[i], h.name_x, y);
+            follow(p.arrow[0][i], h.value_x, y);
+            follow(p.value[i], h.value_x + kArrowSpace, y);
+            follow(p.arrow[1][i], p.right_x[i] ? p.right_x[i] : h.value_x + 2 * kArrowSpace, y);
+        }
+        FollowChoices(p);
+        return;
+    }
+    // the sticks' rows go under the stock clip (the first split of them in its place, it under them), the others
+    // in its place
+    float down = p.split ? shift(p.split, p.lead_at[1]) : 0.0f;
     float top = p.extra ? h.drop : 0.0f;
     for (int i = 0; i < kSlots; i++) {
         float y = top + h.pitch * float(i);
+        if (p.split) y = size_t(i) < p.split ? under_split(size_t(i), h.pitch * float(i)) : down + y - h.pitch * float(p.split);
         follow(p.name[i], h.name_x, y);
         follow(p.arrow[0][i], h.value_x, y);
         follow(p.value[i], h.value_x + kArrowSpace, y);
@@ -225,11 +355,75 @@ void Follow(const Page& p) {
     }
     follow(p.more[0], h.name_x, -h.pitch * kMoreAbove);
     follow(p.more[1], h.name_x, h.pitch * float(p.slots));
+    FollowChoices(p);
+    if (!p.split) return;
+    p.lead_put[0] = *lead[0] = p.lead_at[0];
+    p.lead_put[1] = *lead[1] = p.lead_at[1] + down;
 }
 
 void Sound(X86Context& ctx) {
     ctx.eax = Text("_level4.MyMenu");
     CallGuest(ctx, flash::kCall, {Text("PlayChangeSound"), 0, 0});
+}
+
+// rows of ours among the stock buttons of a page with our buttons: the first sticks' rows under the split's button,
+// the stock clips under it moved down
+bool Inserted(X86Context& ctx, uint32_t root, uint32_t holder) {
+    Page& p = g_page;
+    const Host& h = *p.host;
+    if (!h.split || !h.after_split) return true;
+    size_t count = 0;
+    const Row* list = app::rows::Controller(&count);
+    size_t n = std::min({app::rows::ControllerUnderVibration(), count, size_t(kSlots)});
+    if (!n) return true;
+    uint32_t split = Member(ctx, root, h.split);
+    uint32_t next = Member(ctx, root, h.after_split);
+    uint32_t like = Member(ctx, root, h.first);
+    uint32_t nothing = Method(ctx, like, "Select");
+    if (!split || !next || !nothing) return false;
+    for (int m = 0; m < 4; m++)
+        if (h.moves[m] && !flash::IsClip(p.moved[m] = Member(ctx, holder, h.moves[m]))) return false;
+    p.split_text = h.split_text ? Member(ctx, holder, h.split_text) : 0;
+    p.rows.clear();
+    for (size_t i = 0; i < n; i++) p.rows.push_back(&list[i]);
+    p.slots = p.made = n;
+    p.top = 0;
+    // past the depths of our buttons and of a page of rows
+    constexpr int kInsertedDepth = kDepth + 4 * kSlots + 2;
+    for (size_t i = 0; i < n; i++) {
+        char name[16];
+        std::snprintf(name, sizeof(name), "RC_IN%d", int(i));
+        p.name[i] = Copy(ctx, holder, name, kInsertedDepth + int(i));
+        name[4] = 'V';
+        p.value[i] = Copy(ctx, holder, name, kInsertedDepth + kSlots + int(i));
+        name[4] = 'L';
+        p.arrow[0][i] = Copy(ctx, holder, name, kInsertedDepth + 2 * kSlots + int(i));
+        name[4] = 'R';
+        p.arrow[1][i] = Copy(ctx, holder, name, kInsertedDepth + 3 * kSlots + int(i));
+        if (!p.name[i] || !p.value[i] || !p.arrow[0][i] || !p.arrow[1][i]) return false;
+        for (uint32_t clip : {p.name[i], p.value[i], p.arrow[0][i], p.arrow[1][i]}) {
+            G<float>(clip + flash::kClipScaleX) = h.scale;
+            G<float>(clip + flash::kClipScaleY) = h.scale;
+        }
+        if (!Show(ctx, kName + int(i), p.name[i]) || !Show(ctx, kValue + int(i), p.value[i])) return false;
+        for (int side = 0; side < 2; side++)
+            if (!Show(ctx, (side ? kRight : kLeft) + int(i), p.arrow[side][i], nullptr, " ")) return false;
+    }
+    for (size_t i = 0; i < n; i++)
+        if (!MakeChoice(ctx, holder, p, i)) return false;
+    p.inserted = n;
+    Follow(p);
+    CallGuest(ctx, flash::kRunActions, {R32(flash::kPlayer)});
+    // the ring: the split's button, ours, the button after it
+    uint32_t prev = split;
+    for (size_t i = 0; i < n; i++) {
+        // a confirm on a button with no action is a back
+        if (!Button(ctx, p.name[i], like) || !Set(ctx, p.name[i], "actionSelectFunction", nothing)) return false;
+        Link(ctx, prev, p.name[i]);
+        prev = p.name[i];
+    }
+    Link(ctx, prev, next);
+    return true;
 }
 
 // our buttons under the stock ones, in their ring
@@ -256,6 +450,7 @@ bool Entries(X86Context& ctx, uint32_t root, uint32_t holder) {
         above = p.entry[i];
     }
     Link(ctx, above, top);
+    if (!Inserted(ctx, root, holder)) return false;
     if (!h.hint) return true;
     for (uint32_t clip = FindField(holder, h.hint); clip; clip = R32(clip + flash::kClipParent))
         if (R32(clip + flash::kClipParent) == holder) Hide(clip);
@@ -355,6 +550,10 @@ bool Extras(X86Context& ctx, uint32_t root, uint32_t holder) {
     p.slots = kSlots;
     p.made = 0;
     Fill(p);
+    // the first of them under the stock button the host names, the last stock button and its text under those
+    uint32_t split = h.split ? Member(ctx, root, h.split) : 0;
+    p.split = split ? std::min(app::rows::ControllerUnderVibration(), p.slots) : 0;
+    p.split_text = h.split_text ? Member(ctx, holder, h.split_text) : 0;
     for (size_t i = 0; i < p.slots; i++) {
         char name[16];
         std::snprintf(name, sizeof(name), "RC_N%d", int(i));
@@ -370,6 +569,8 @@ bool Extras(X86Context& ctx, uint32_t root, uint32_t holder) {
         for (int side = 0; side < 2; side++)
             if (!Show(ctx, (side ? kRight : kLeft) + int(i), p.arrow[side][i], nullptr, " ")) return false;
     }
+    for (size_t i = 0; i < p.split; i++)
+        if (!MakeChoice(ctx, holder, p, i)) return false;
     p.made = p.slots;
     p.first = p.name[0];
     Follow(p);
@@ -377,9 +578,22 @@ bool Extras(X86Context& ctx, uint32_t root, uint32_t holder) {
     for (size_t i = 0; i < p.slots; i++) {
         // a confirm on a button with no action is a back
         if (!Button(ctx, p.name[i], above) || !Set(ctx, p.name[i], "actionSelectFunction", nothing)) return false;
-        Link(ctx, i ? p.name[i - 1] : above, p.name[i]);
     }
-    Link(ctx, p.name[p.slots - 1], top);
+    // the ring: ... the split's button, its rows, the last stock button, the other rows, the first stock button
+    uint32_t prev = p.split ? split : above;
+    for (size_t i = 0; i < p.slots; i++) {
+        if (p.split && i == p.split) {
+            Link(ctx, prev, above);
+            prev = above;
+        }
+        Link(ctx, prev, p.name[i]);
+        prev = p.name[i];
+    }
+    if (p.split && p.split == p.slots) {
+        Link(ctx, prev, above);
+        prev = above;
+    }
+    Link(ctx, prev, top);
     return true;
 }
 
@@ -599,6 +813,11 @@ void ApplyRowInput(size_t slot, uint32_t id, bool locked) {
         // round the pages, left the other way
         p.mode = id == kInputLeft ? (p.mode + kEntries - 2) % kEntries + 1 : p.mode % kEntries + 1;
         Fill(p);
+    } else if (value && changes && IsChoice(p, p.top + slot)) {
+        // ON on the left, OFF on the right, as the game's; a confirm swaps
+        bool on = app::rows::Value(*row) == "ON";
+        bool want = id == kInputLeft ? true : id == kInputRight ? false : !on;
+        if (!locked && want != on) app::rows::Value(*row, 1);
     } else if (value && changes) {
         if (!locked) app::rows::Value(*row, id == kInputLeft ? -1 : 1);
     } else if (id == kInputConfirm && row) {
@@ -615,7 +834,7 @@ void UpdateRow(X86Context& ctx, uint32_t ui, size_t slot, uint32_t id, bool clea
     bool value = row && row->kind == app::rows::Kind::Value;
     bool locked = row && !app::rows::Enabled(*row);  // greyed in the panel
     // the sticks' rows are in the page's ring, its script moves the focus over them
-    bool edge = !g_page.extra && UpdateScroll(ctx, slot, id);
+    bool edge = !g_page.extra && !g_page.inserted && UpdateScroll(ctx, slot, id);
     if (edge) {
         W32(ui + kMenuInput, 0);
     } else {
@@ -632,11 +851,12 @@ void UpdateTexts(X86Context& ctx, Page& p) {
     constexpr float kArrowGap = 4.0f;
     const Host& h = *p.host;
     uint32_t font = CallGuest(ctx, kFindFont, {R32(kGame), kFontName});
-    if (!p.extra) Write(g_fields[kTitle], app::Ui(kCaptions[p.mode - 1]));
+    if (!p.extra && p.mode > 0) Write(g_fields[kTitle], app::Ui(kCaptions[p.mode - 1]));
     for (size_t i = 0; i < p.slots; i++) {
         const Row* row = p.rows[p.top + i];
         std::string value = ValueText(p, p.top + i);
-        bool arrows = Steppable(row) && !p.capture;
+        bool arrows = Steppable(row) && !p.capture && !IsChoice(p, p.top + i);
+        if (IsChoice(p, p.top + i)) value = " ";
         std::string name = app::Ui(row ? row->label : "RESTORE DEFAULTS");
         Write(g_fields[kName + i], IsHeading(row) ? "- " + name + " -" : name);
         Write(g_fields[kValue + i], value);
@@ -691,6 +911,16 @@ void Tick(X86Context& ctx, uint32_t ui) {
     if (!p.mode) {
         const uint32_t* at = std::find(std::begin(p.entry), std::end(p.entry), focus);
         if (id == kInputConfirm && at != std::end(p.entry)) g_next = int(at - p.entry) + 1;
+        if (!p.inserted) return;
+        // the rows among the stock buttons: in the page's ring, its script moves the focus over them
+        size_t row = size_t(std::find(p.name, p.name + p.slots, focus) - p.name);
+        if (row < p.slots) UpdateRow(ctx, ui, row, id, clear);
+        UpdateTexts(ctx, p);
+        Follow(p);
+        // stretched on ours, the stock bar again once off them (the stock rows' bars left as the page has them)
+        bool ours = row < p.slots && !IsChoice(p, row);
+        if (ours || p.stretched) StretchBar(ctx, p, root, focus, ours);
+        p.stretched = ours;
         return;
     }
     size_t slot = size_t(std::find(p.name, p.name + p.slots, focus) - p.name);
@@ -709,7 +939,7 @@ void Tick(X86Context& ctx, uint32_t ui) {
     }
     UpdateTexts(ctx, p);
     Follow(p);
-    if (slot < p.slots || p.extra) StretchBar(ctx, p, root, focus, slot < p.slots);
+    if (slot < p.slots || p.extra) StretchBar(ctx, p, root, focus, slot < p.slots && !IsChoice(p, p.top + slot));
 }
 
 }  // namespace
@@ -734,11 +964,11 @@ bool OptionsCapturing() { return g_page.capture != 0; }
 // from 0 to 0. Their text fields may be wider than their text, so this and not their boxes.
 bool OptionsRow(uint32_t button, uint32_t& value, float (&arrows)[2][2]) {
     const Page& p = g_page;
-    if (p.mode <= 0 || p.failed) return false;
+    if ((p.mode <= 0 && !p.inserted) || p.failed) return false;
     for (size_t i = 0; i < p.slots; i++) {
         if (p.name[i] != button) continue;
         value = p.value[i];
-        bool steps = Steppable(p.rows[p.top + i]) && !p.capture;
+        bool steps = Steppable(p.rows[p.top + i]) && !p.capture && !IsChoice(p, p.top + i);
         for (int side = 0; side < 2; side++) {
             float x = G<float>(p.arrow[side][i] + flash::kClipX);
             arrows[side][0] = steps ? x : 0.0f;
@@ -752,7 +982,7 @@ bool OptionsRow(uint32_t button, uint32_t& value, float (&arrows)[2][2]) {
 // mouse.cpp: a group's heading among the rows, which the cursor passes over
 bool OptionsHeading(uint32_t button) {
     const Page& p = g_page;
-    if (p.mode <= 0 || p.failed) return false;
+    if ((p.mode <= 0 && !p.inserted) || p.failed) return false;
     for (size_t i = 0; i < p.slots; i++)
         if (p.name[i] == button) return IsHeading(p.rows[p.top + i]);
     return false;

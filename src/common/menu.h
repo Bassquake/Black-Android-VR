@@ -27,6 +27,8 @@ struct Row {
 const Row* Page(int page, size_t* count);
 // the sticks' rows, on the game's control setup page; the panel shows them on its touch controls page
 const Row* Controller(size_t* count);
+// how many of them go under the game's Vibration, above its Manually Configure (the headset's head shake)
+size_t ControllerUnderVibration();
 std::string Value(const Row& row, int step = 0);  // what the row shows, stepped first when step is not zero
 void Defaults(int page);
 bool Restorable(int page);  // the page ends with RESTORE DEFAULTS in the game's options

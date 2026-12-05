@@ -270,7 +270,6 @@ constexpr Row kGraphicsRows[] = {
     {Kind::Value, kRenderResolution, "RENDER RESOLUTION"},
 #ifdef BLACK_VR
     {Kind::Value, kHeadsetResolution, "HEADSET RESOLUTION"},
-    {Kind::Value, kHeadShake, "HEAD SHAKE"},
 #endif
     {Kind::Value, kFov, "FIELD OF VIEW"},
     {Kind::Value, kViewmodelFov, "VIEWMODEL FIELD OF VIEW"},
@@ -311,8 +310,12 @@ constexpr Row kTouchRows[] = {
     {Kind::Value, kGyroInvertY, "GYRO INVERT Y"},
 };
 
-// on the game's control setup page, under its own rows
+// on the game's control setup page, under its own rows; the headset's head shake first, under the game's Vibration
+// (ControllerUnderVibration)
 constexpr Row kControllerRows[] = {
+#ifdef BLACK_VR
+    {Kind::Value, kHeadShake, "HEAD SHAKE"},
+#endif
     {Kind::Value, kLeftDeadzone, "LEFT STICK DEADZONE"},
     {Kind::Value, kRightDeadzone, "RIGHT STICK DEADZONE"},
     {Kind::Value, kLeftSensitivity, "LEFT STICK SENSITIVITY"},
@@ -1061,6 +1064,14 @@ const rows::Row* rows::Page(int page, size_t* count) {
 const rows::Row* rows::Controller(size_t* count) {
     *count = std::size(kControllerRows);
     return kControllerRows;
+}
+
+size_t rows::ControllerUnderVibration() {
+#ifdef BLACK_VR
+    return 1;
+#else
+    return 0;
+#endif
 }
 
 std::string rows::Value(const Row& row, int step) {
