@@ -74,7 +74,7 @@ bool IsCrosshair(X86Context& ctx, uint32_t count) {
 // where the right hand points on the HUD's panel, in screen pixels from the middle (down positive)
 bool HandOnHud(float& dx, float& dy) {
     float basis[3][3];
-    if (!xr::HandBasis(basis)) return false;
+    if (!xr::HandOnHead(basis)) return false;
     const float* f = basis[2];  // ahead, the camera's space: x right, y up, z ahead
     if (f[2] < 0.1f) return false;
     // the eyes' zoom spreads the scene from the centre: where the hand points, with it

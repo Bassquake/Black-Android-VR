@@ -118,6 +118,8 @@ bool DrawnBases(float hand[3][3], float body[3][3]);
 // ahead) in the game camera's space, Direct3D's
 bool HandAngles(float& yaw, float& pitch);
 bool HandBasis(float rows[3][3]);
+// the hand's axes in the head's space (as HandBasis): where it points on the HUD's panel, which the head carries
+bool HandOnHead(float rows[3][3]);
 // game thread: the snap turns (degrees, left positive) the right stick made since the last call
 float TakeSnap();
 // any thread: the Touch controllers as a pad, for the settings panel (both thumbsticks clicked opens it); false

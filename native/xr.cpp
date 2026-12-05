@@ -102,6 +102,7 @@ std::atomic<float> g_gun_side{0.0f};  // SetGunSide                    // SetGun
 std::atomic<bool> g_grip_fires{false};  // SetGripFires: the right grip's tap is the left trigger  // SetGunBack: the grip that much nearer the camera
 // the game thread's: the hand where Aim found it, and the turn the game camera took from it (AimUsed)
 XrPosef g_aim_pose{};
+XrQuaternionf g_aim_head{0, 0, 0, 1};  // the head's whole turn (roll too) where Aim found it: the HUD's panel's
 bool g_aim_ok = false;
 float g_aim_used[2] = {};  // yaw, pitch: radians, OpenXR's
 
@@ -533,6 +534,7 @@ bool Aim(float& yaw, float& pitch) {
     if (xrLocateSpace(g_head, g_local, when, &loc) != XR_SUCCESS ||
         !(loc.locationFlags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT))
         return false;
+    g_aim_head = loc.pose.orientation;
     XrVector3f f = QRotate(loc.pose.orientation, {0, 0, -1});
     constexpr float kDeg = 57.29578f;
     yaw = std::atan2(-f.x, -f.z) * kDeg;
@@ -577,6 +579,21 @@ bool HandBasis(float rows[3][3]) {
     const XrVector3f axes[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, -1}};
     for (int r = 0; r < 3; r++) {
         XrVector3f v = QRotate(rel.orientation, axes[r]);
+        rows[r][0] = v.x;
+        rows[r][1] = v.y;
+        rows[r][2] = -v.z;
+    }
+    return true;
+}
+
+bool HandOnHead(float rows[3][3]) {
+    if (!g_in_play || !g_aim_ok) return false;
+    // the panel turns with the whole head, its roll and all, not the game camera's yaw and pitch
+    XrQuaternionf inv{-g_aim_head.x, -g_aim_head.y, -g_aim_head.z, g_aim_head.w};
+    XrQuaternionf rel = QMul(inv, g_aim_pose.orientation);
+    const XrVector3f axes[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, -1}};
+    for (int r = 0; r < 3; r++) {
+        XrVector3f v = QRotate(rel, axes[r]);
         rows[r][0] = v.x;
         rows[r][1] = v.y;
         rows[r][2] = -v.z;
@@ -1142,6 +1159,7 @@ bool HandCamera(float*) { return false; }
 bool DrawnBases(float (*)[3], float (*)[3]) { return false; }
 bool HandAngles(float&, float&) { return false; }
 bool HandBasis(float (*)[3]) { return false; }
+bool HandOnHead(float (*)[3]) { return false; }
 void DrawnHead(bool, float, float) {}
 float TakeSnap() { return 0; }
 bool UiPad(input::Pad&) { return false; }

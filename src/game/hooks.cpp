@@ -2,9 +2,11 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <thread>
 
 #include "app/app.h"
+#include "core/log.h"
 #include "common/mouse_keyboard.h"
 #include "common/options.h"
 #include "core/input.h"
@@ -444,7 +446,7 @@ struct AimSwap {
     float kept[12] = {};
     float kept_target[4] = {};
     float kept_yaw = 0, kept_pitch = 0;
-    explicit AimSwap(uint32_t weapon) {
+    explicit AimSwap(uint32_t weapon, bool aim_target = true) {
         uint32_t me = R32(weapon + kWeaponOwner);
         if (me != Player() || !xr::InPlay()) return;
         float basis[3][3], hy, hp;
@@ -463,14 +465,16 @@ struct AimSwap {
                 m[r * 4 + c] = basis[r][0] * kept[c] + basis[r][1] * kept[4 + c] + basis[r][2] * kept[8 + c];
         // the target along the hand's ray from the eye, as far as the head's was (some way out, so a near wall ahead
         // of the head does not bend the shot)
-        target = weapon + kWeaponTarget;
-        float* t = &G<float>(target);
-        std::memcpy(kept_target, t, sizeof(kept_target));
-        const float* eye = &G<float>(me + kPlayerEye);
-        float d = 0;
-        for (int i = 0; i < 3; i++) d += (t[i] - eye[i]) * (t[i] - eye[i]);
-        d = std::max(std::sqrt(d), 50.0f);
-        for (int i = 0; i < 3; i++) t[i] = eye[i] + m[8 + i] * d;
+        if (aim_target) target = weapon + kWeaponTarget;
+        if (target) {
+            float* t = &G<float>(target);
+            std::memcpy(kept_target, t, sizeof(kept_target));
+            const float* eye = &G<float>(me + kPlayerEye);
+            float d = 0;
+            for (int i = 0; i < 3; i++) d += (t[i] - eye[i]) * (t[i] - eye[i]);
+            d = std::max(std::sqrt(d), 50.0f);
+            for (int i = 0; i < 3; i++) t[i] = eye[i] + m[8 + i] * d;
+        }
         controller = game::AimController();
         if (controller) {
             float& yaw = G<float>(controller + 0x18);
@@ -490,6 +494,14 @@ struct AimSwap {
         }
     }
 };
+
+// what a weapon points at (edi): a ray from its owner's eye along the camera's forward, the hit point to +0x10 and
+// what it hit to +0x04 (the crosshair turns red on an enemy). Cast along the hand, the point and target kept
+X86_EXTERN_FUNC(__imp__sub_001DC910);
+X86_FUNC(sub_001DC910) {
+    AimSwap swap(ctx.edi, false);
+    __imp__sub_001DC910(ctx, base);
+}
 
 // the wait between a weapon's shots. The frame of a first shot is part of it: the fire clip runs that frame too
 // and holds its next shot where the wait ends
@@ -827,4 +839,38 @@ void SkipVideo(X86Context&, uint8_t*) {
     std::string name = ReadCString(player + kFilmName, 8);
     bool intro = name.rfind("LO_", 0) == 0 || name.rfind("02_", 0) == 0;
     if (pressed || (game::Opt().skip_intros && intro)) G<uint8_t>(player + kFilmStop) = 1;
+}
+
+// the barrel's reach in the camera update (0x1E6256): a ray along the camera's forward as long as the gun in hand,
+// what pushes the gun back from a wall and breaks the glass it meets. In the headset it goes the hand's way, its
+// ends turned about the eye (the ray's start and end are the caller's, as the hit is worked out from them)
+constexpr uint32_t kFromBarrel = 0x1E625B;
+static void BarrelAlongHand(X86Context& ctx) {
+    uint32_t me = Player();
+    float basis[3][3];
+    if (R32(ctx.esp) != kFromBarrel || !xr::InPlay() || !R32(kWorld) || !xr::HandBasis(basis)) return;
+    const float* axes = &G<float>(me + kPlayerAxes);  // right, up, forward rows: the head's, just made
+    const float* eye = &G<float>(me + kPlayerEye);
+    // the hand's forward in the world, as AimSwap has it (across mirrored)
+    float f[3];
+    for (int c = 0; c < 3; c++) f[c] = -basis[2][0] * axes[c] + basis[2][1] * axes[4 + c] + basis[2][2] * axes[8 + c];
+    for (uint32_t at : {ctx.eax, ctx.ecx}) {
+        float* p = &G<float>(at);
+        float d[3] = {p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]};
+        float along = d[0] * axes[8] + d[1] * axes[9] + d[2] * axes[10];
+        for (int c = 0; c < 3; c++) p[c] = eye[c] + f[c] * along + (d[c] - axes[8 + c] * along);
+    }
+}
+
+X86_EXTERN_FUNC(__imp__sub_001DAFF0);
+X86_FUNC(sub_001DAFF0) {
+    BarrelAlongHand(ctx);
+    __imp__sub_001DAFF0(ctx, base);
+}
+
+// a melee hit (an animation event, esi the weapon): a sphere and a ray out along its owner's camera, the hand's
+X86_EXTERN_FUNC(__imp__sub_001E2D80);
+X86_FUNC(sub_001E2D80) {
+    AimSwap swap(ctx.esi, false);
+    __imp__sub_001E2D80(ctx, base);
 }
