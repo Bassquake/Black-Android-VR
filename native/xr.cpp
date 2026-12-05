@@ -88,6 +88,7 @@ std::atomic<float> g_used_yaw{0}, g_used_pitch{0};
 XrSpace g_hand_space = XR_NULL_HANDLE;  // the gun hand's aim (Hands), one of g_aim_spaces
 XrSpace g_aim_spaces[2] = {};          // left, right
 std::atomic<bool> g_two_hands{false};  // the other hand's grip held: the gun points at it (LocateGun)
+std::atomic<bool> g_two_handed{true};  // SetTwoHanded: the gun in hand is held so
 XrPosef g_draw_hand{};
 bool g_draw_hand_ok = false;  // seen once: then kept, the last pose while it is not tracked
 bool g_draw_hand_tracked = false;
@@ -416,7 +417,7 @@ bool LocateGun(XrTime when, XrPosef& pose) {
     };
     if (!g_hand_space || xrLocateSpace(g_hand_space, g_local, when, &hand) != XR_SUCCESS || !valid(hand)) return false;
     pose = hand.pose;
-    if (!g_two_hands.load(std::memory_order_relaxed)) return true;
+    if (!g_two_hands.load(std::memory_order_relaxed) || !g_two_handed.load(std::memory_order_relaxed)) return true;
     int other = 1 - GunHand();
     XrSpaceLocation off{XR_TYPE_SPACE_LOCATION};
     if (g_aim_spaces[other] && xrLocateSpace(g_aim_spaces[other], g_local, when, &off) == XR_SUCCESS && valid(off))
@@ -1184,6 +1185,8 @@ void SetGunTurn(float pitch, float yaw, float roll) {
 
 void SetGripFires(bool on) { g_grip_fires.store(on, std::memory_order_relaxed); }
 
+void SetTwoHanded(bool on) { g_two_handed.store(on, std::memory_order_relaxed); }
+
 bool UiPad(input::Pad& out) {
     std::lock_guard lock(g_input_lock);
     if (!g_focused) return false;
@@ -1234,6 +1237,7 @@ void SetGunRest(float) {}
 void SetGunSide(float) {}
 bool GunTurned() { return false; }
 void SetGripFires(bool) {}
+void SetTwoHanded(bool) {}
 void AimUsed(float, float) {}
 bool GunWorld(const float*, float*) { return false; }
 bool HandCamera(float*) { return false; }

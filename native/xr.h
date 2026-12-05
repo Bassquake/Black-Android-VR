@@ -104,6 +104,8 @@ bool GunTurned();  // any thread: the gun in hand has a turn (SetGunTurn)
 void SetGunSide(float metres);
 // game thread: the gun in hand has a launcher under it, which the right grip's tap fires (the left trigger)
 void SetGripFires(bool on);
+// the gun in hand can be held two-handed (the other hand's grip points it); not the pistols and the MAC-10
+void SetTwoHanded(bool on);
 // game thread: the yaw and pitch (degrees, the controller's) the camera took from Aim; then GunWorld, for the
 // game's view matrix, the world's change (row vectors) that moves what the game puts at its gun (muzzle flash,
 // tracers) onto the hand as the renderer draws the gun
