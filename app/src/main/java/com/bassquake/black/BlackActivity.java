@@ -308,13 +308,15 @@ public class BlackActivity extends SDLActivity {
     }
 
     private void askAllFilesAccess() {
+        // the flavor's own name: Black Android, or Black VR on the headset
+        String name = getString(R.string.app_name);
         dialog = new AlertDialog.Builder(this)
                 .setTitle("Storage access")
-                .setMessage("Black Android reads the game from the Black folder on your phone's storage:\n\n"
+                .setMessage(name + " reads the game from the Black folder on your device's storage:\n\n"
                         + "/storage/emulated/0/" + SHARED + "\n\n"
                         + (ALL_FILES_ACCESS
-                                ? "On the next screen turn on \"Allow access to manage all files\" for Black Android, then come back."
-                                : "Allow Black Android to access your storage on the next screen."))
+                                ? "On the next screen turn on \"Allow access to manage all files\" for " + name + ", then come back."
+                                : "Allow " + name + " to access your storage on the next screen."))
                 .setCancelable(false)
                 .setPositiveButton("Allow access", (d, w) -> openAccessSettings())
                 .setNegativeButton("Not now", (d, w) -> notNow = true)

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- the headset's app is named apart from the flat one, which keeps main's -->
+<resources>
+    <string name="app_name">Black VR</string>
+</resources>
