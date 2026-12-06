@@ -1,7 +1,9 @@
 # Black VR
 Using the unofficial android port of Black from [RanggaCasper](https://github.com/RanggaCasper/Black-Android), I have added VR support.
 
+![Screenshot of Black VR](https://github.com/Bassquake/Black-VR/blob/main/captures/com.bassquake.black.vr-20261206-135625.jpg)
 
+[YouTube video](https://www.youtube.com/watch?v=xVwFgBVxQNE).
 
 > [!NOTE]
 > This project does not include any game assets. You must provide the files from your own legally acquired copy of the game to install or build.
