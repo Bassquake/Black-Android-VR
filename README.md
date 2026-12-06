@@ -1,6 +1,8 @@
 # Black VR
 Using the unofficial android port of Black from [RanggaCasper](https://github.com/RanggaCasper/Black-Android), I have added VR support.
 
+
+
 > [!NOTE]
 > This project does not include any game assets. You must provide the files from your own legally acquired copy of the game to install or build.
 
@@ -9,9 +11,9 @@ Using the unofficial android port of Black from [RanggaCasper](https://github.co
 ### Meta Quest
 **You need:**
 - A Meta Quest headset, a PC and a USB cable for the headset.
-- Your own copy of *Black* (USA or Europe): a disc image (`.iso`), or `default.xbe` with its data folders.
+- Your own copy of original Xbox *Black* (USA or Europe): a disc image (`.iso`), or `default.xbe` with its data folders.
 
-**1. Turn on developer mode** (once only)
+**1. Turn on developer mode** (once only, skip if already done)
 - On your phone, open the **Meta Horizon** app.
 - Go to **Devices**, pick your headset, then **Headset settings** → **Developer mode** → turn it **on**.
 - If it asks you to make a developer account, make one (it's free), then try again.
@@ -25,18 +27,18 @@ Using the unofficial android port of Black from [RanggaCasper](https://github.co
 - Drag the APK file onto the SideQuest window and wait for it to finish.
 
 **3. Let the game see your files**
-- In the headset, open **Library**, change the filter to **Unknown Sources** and open **Black**.
-- When it asks for **all files access**, turn it **on**.
-- This makes a folder called `Black` on the headset.
+- In the headset, open **Library**, change the filter to **Unknown Sources** and open **Black VR**.
+- If it asks for **all files access**, turn it **on**.
+- Quit the app by pressing Meta button and then quit app.
+- This makes a folder called **sdcard > Android > data > com.bassquake.black.vr > files > assets** on the headset.
 
 **4. Copy the game in**
-- With the headset plugged in, choose **Allow** when it asks to access files.
-- On the PC, open the headset in File Explorer (it's under **This PC**).
-- Open **Internal shared storage** → **Black**.
-- Copy your `.iso` (or `default.xbe` and its folders) into it.
+- In SideQuest, go to Files tab.
+- Open **sdcard > Android > data > com.bassquake.black.vr > files > assets**
+- Copy your Black (`.iso`), or `default.xbe` with its data folders into it.
 
 **5. Play**
-- Open **Black** again from **Unknown Sources**. It finds the game and starts.
+- Open **Black VR** again from **Unknown Sources**. It finds the game and starts.
 
 Settings, saves and logs are in `Android/data/com.bassquake.black.vr/files` on the headset.
 
