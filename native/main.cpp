@@ -158,7 +158,7 @@ toml::table Table() {
 
 // a phone renders the console's frame at about 720p unless the settings say otherwise; the headset at 80% of its eye
 // images, as its dynamic resolution's most (src/common/options.h)
-constexpr uint32_t kFirstRunRenderPercent = xr::kEnabled ? 80 : 67;
+constexpr uint32_t kFirstRunRenderPercent = xr::kEnabled ? 100 : 67;
 
 void PhoneFrameDefaults(Settings& s) {
     s.fps_cap = 0;

@@ -3926,6 +3926,7 @@ void VulkanBackend::Present(const Surface& front) {
     double el = std::chrono::duration<double>(now - fps_t_).count();
     if (el >= 0.5) {
         fps_ = fps_n_ / el;
+        game::g_fps = float(fps_);  // here, not in RenderUi: the headset's eye frames draw no ui
         fps_n_ = 0;
         fps_t_ = now;
     }

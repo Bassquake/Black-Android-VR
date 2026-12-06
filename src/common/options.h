@@ -30,8 +30,8 @@ struct Options {
     bool bloom = true;  // the glow added over bright parts of the frame (native/vulkan.cpp)
     bool fog = true;
     // the headset (the quest flavor): its eye images, percent of the size it recommends, from the next start
-    uint32_t headset_resolution = kHeadsetDefaults ? 130 : 100;
-    uint32_t headset_refresh = 72;  // the headset's display, Hz: 72, 80 or 90 (the nearest it has)
+    uint32_t headset_resolution = 100;
+    uint32_t headset_refresh = 90;  // the headset's display, Hz: 72, 80 or 90 (the nearest it has)
     // the headset: the game's Vibration (a profile's own setting, Off as the game starts one) turned On once, at
     // the first profile the headset loads; what the player picks after is theirs
     bool vibration_defaulted = !kHeadsetDefaults;
@@ -43,9 +43,9 @@ struct Options {
     // the render resolution follows the frame rate (native/dynamic_resolution.cpp): down when it falls under the
     // target, up again once it holds the target this many seconds; within min and max, percent of the screen's
     bool dynamic_resolution = kHeadsetDefaults;
-    uint32_t dynamic_target_fps = kHeadsetDefaults ? 72 : 60;
-    uint32_t dynamic_min_percent = kHeadsetDefaults ? 50 : 40;
-    uint32_t dynamic_max_percent = kHeadsetDefaults ? 80 : 100;
+    uint32_t dynamic_target_fps = kHeadsetDefaults ? 90 : 60;  // the headset: its refresh
+    uint32_t dynamic_min_percent = kHeadsetDefaults ? 70 : 40;
+    uint32_t dynamic_max_percent = 100;
     uint32_t dynamic_hold = 5;
     float mouse_sensitivity = 1.0f;
     float touch_sensitivity = 1.0f;  // the touch screen's look, apart from the mouse's
