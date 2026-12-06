@@ -15,6 +15,42 @@ The game's x86 code is statically recompiled ahead of time to C++ with [XboxXBE-
 </p>
 
 ## Installation
+
+### Meta Quest
+**You need:**
+- A Meta Quest headset, a PC and a USB cable for the headset.
+- Your own copy of *Black* (USA or Europe): a disc image (`.iso`), or `default.xbe` with its data folders.
+
+**1. Turn on developer mode** (once only)
+- On your phone, open the **Meta Horizon** app.
+- Go to **Devices**, pick your headset, then **Headset settings** → **Developer mode** → turn it **on**.
+- If it asks you to make a developer account, make one (it's free), then try again.
+- Restart the headset.
+
+**2. Install the game**
+- Download `Black-<version>-quest.apk` from the [Releases](../../releases) page.
+- Install [SideQuest](https://sidequestvr.com/setup-howto) on your PC.
+- Plug the headset into the PC.
+- In the headset, choose **Allow** when it asks about USB debugging (tick **Always allow**).
+- Drag the APK file onto the SideQuest window and wait for it to finish.
+
+**3. Let the game see your files**
+- In the headset, open **Library**, change the filter to **Unknown Sources** and open **Black**.
+- When it asks for **all files access**, turn it **on**.
+- This makes a folder called `Black` on the headset.
+
+**4. Copy the game in**
+- With the headset plugged in, choose **Allow** when it asks to access files.
+- On the PC, open the headset in File Explorer (it's under **This PC**).
+- Open **Internal shared storage** → **Black**.
+- Copy your `.iso` (or `default.xbe` and its folders) into it.
+
+**5. Play**
+- Open **Black** again from **Unknown Sources**. It finds the game and starts.
+
+Settings, saves and logs are in `Android/data/com.bassquake.black.vr/files` on the headset.
+
+### Android phones and tablets
 1. Install the APK.
 2. Open **Black Android** and allow **all files access** when it asks (on Android 10, the **storage** permission).
 3. Copy the game into `/storage/emulated/0/Black`, or into a `Black` folder at the top of your SD card: the USA or Europe release, either as a disc image (`.iso`) or as `default.xbe` with its data folders. The app creates the folder on the phone's storage once access is allowed, and starts the game as soon as it finds the files.
