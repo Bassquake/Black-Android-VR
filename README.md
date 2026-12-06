@@ -1,18 +1,8 @@
-# Black for Android
-An unofficial native Android port of the original Xbox version of *Black*, with touch controls, gyroscope aiming, controller support and extended graphics options.
-
-The game's x86 code is statically recompiled ahead of time to C++ with [XboxXBE-Recomp](https://github.com/TGP482/XboxXBE-Recomp), then built for arm64. Drawing goes through Vulkan, and windowing, input and audio through SDL3. No emulator is involved.
+# Black VR
+Using the unofficial android port of Black from [RanggaCasper](https://github.com/RanggaCasper/Black-Android), I have added VR support.
 
 > [!NOTE]
 > This project does not include any game assets. You must provide the files from your own legally acquired copy of the game to install or build.
-
-<p align="center">
-  <a href="https://youtu.be/x5bczwTuyhw">
-    <img src="https://img.youtube.com/vi/x5bczwTuyhw/maxresdefault.jpg" alt="Black Android gameplay on POCO F6" width="720">
-  </a>
-  <br>
-  <sub>▶ Gameplay on POCO F6, max settings + gyro aim</sub>
-</p>
 
 ## Installation
 1. Install the APK.
