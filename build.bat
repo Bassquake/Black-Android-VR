@@ -72,10 +72,12 @@ rem ---------------------------------------------------------------- Android
 echo [5/5] APK: the game code for arm64, 30 to 90 minutes the first time
 if not exist local.properties echo sdk.dir=%ANDROID_HOME:\=/%> local.properties
 rem GRADLE_ARGS: more for Gradle, as the release workflow's -PversionCode and -PversionName
+rem GRADLE_TASK: what to build, both apps unless set (the release workflow builds only the headset's)
+if not defined GRADLE_TASK set "GRADLE_TASK=assembleRelease"
 rem full path: cmd skips the current folder when NoDefaultCurrentDirectoryInExePath is set
-call "%~dp0gradlew.bat" assembleRelease %GRADLE_ARGS% || goto :fail
+call "%~dp0gradlew.bat" %GRADLE_TASK% %GRADLE_ARGS% || goto :fail
 
-rem the names carry the version: black-<versionName>-android-... (phones) and -quest-... (the headset, OpenXR)
+rem the names carry the version: black-<versionName>-android-... (phones) and black-vr-<versionName>-quest-... (the headset, OpenXR)
 set "APK="
 set "QUEST_APK="
 for %%a in (app\build\outputs\apk\release\black-*-android-arm64-v8a-release.apk) do set "APK=%%a"

@@ -77,30 +77,30 @@ jobs:
           name="${GITHUB_REF_NAME#v}"
           echo "name=$name" >> "$GITHUB_OUTPUT"
           echo "GRADLE_ARGS=-PversionCode=${{ github.run_number }} -PversionName=$name" >> "$GITHUB_ENV"
+          # only the headset's app is released: the flat one isn't built
+          echo "GRADLE_TASK=assembleQuestRelease" >> "$GITHUB_ENV"
 
       - name: Build
         shell: cmd
         run: call build.bat
 
-      # the flat app keeps its old name; the headset's says quest, which the app's update check looks for
-      - name: Name the APKs
+      # only the headset's app is released; its name says quest, which the app's update check looks for
+      - name: Name the APK
         shell: bash
         run: |
-          mv app/build/outputs/apk/release/black-*-android-arm64-v8a-release.apk "Black-${{ steps.version.outputs.name }}.apk"
-          mv app/build/outputs/apk/release/black-*-quest-arm64-v8a-release.apk "Black-${{ steps.version.outputs.name }}-quest.apk"
+          mv app/build/outputs/apk/release/black-*-quest-arm64-v8a-release.apk "black-vr-${{ steps.version.outputs.name }}-quest.apk"
 
       - uses: actions/upload-artifact@v5
         with:
-          name: Black-${{ steps.version.outputs.name }}
+          name: black-vr-${{ steps.version.outputs.name }}
           path: |
-            Black-${{ steps.version.outputs.name }}.apk
-            Black-${{ steps.version.outputs.name }}-quest.apk
+            black-vr-${{ steps.version.outputs.name }}-quest.apk
           if-no-files-found: error
 
       - name: Release notes
         shell: bash
         run: |
-          apk="Black-${{ steps.version.outputs.name }}.apk"
+          apk="black-vr-${{ steps.version.outputs.name }}-quest.apk"
           size=$(awk -v b="$(stat -c %s "$apk")" 'BEGIN { printf "%.1f MB", b / 1048576 }')
           sha=$(sha256sum "$apk" | cut -d' ' -f1)
           sed -e "s|{{VERSION}}|$GITHUB_REF_NAME|g" -e "s|{{TAG}}|$GITHUB_REF_NAME|g" -e "s|{{APK}}|$apk|g" \
@@ -117,10 +117,9 @@ jobs:
       - name: Release
         uses: softprops/action-gh-release@v2
         with:
-          name: Black for Android ${{ github.ref_name }}
+          name: Black VR ${{ github.ref_name }}
           body_path: ${{ runner.temp }}/release-notes.md
           files: |
-            Black-${{ steps.version.outputs.name }}.apk
-            Black-${{ steps.version.outputs.name }}-quest.apk
+            black-vr-${{ steps.version.outputs.name }}-quest.apk
           generate_release_notes: true
           make_latest: true

@@ -20,7 +20,7 @@ Using the unofficial android port of Black from [RanggaCasper](https://github.co
 - Restart the headset.
 
 **2. Install the game**
-- Download `Black-<version>-quest.apk` from the [Releases](../../releases) page.
+- Download `black-vr-<version>-quest.apk` from the [Releases](../../releases) page.
 - Install [SideQuest](https://sidequestvr.com/setup-howto) on your PC.
 - Plug the headset into the PC.
 - In the headset, choose **Allow** when it asks about USB debugging (tick **Always allow**).
@@ -118,11 +118,11 @@ Put `default.xbe` from the USA release in `assets/`, or put the USA disc image (
 - [Python](https://www.python.org/), needed only to extract `default.xbe` from a disc image.
 
 ### 4. Build
-Run `build.bat`. It builds the recompiler, recompiles the xbe into `generated/game`, then builds `app/build/outputs/apk/release/black-<version>-quest-arm64-v8a-release.apk` with Gradle. The first build compiles the whole game for arm64 and takes 30 to 90 minutes.
+Run `build.bat`. It builds the recompiler, recompiles the xbe into `generated/game`, then builds `app/build/outputs/apk/release/black-vr-<version>-quest-arm64-v8a-release.apk` with Gradle. The first build compiles the whole game for arm64 and takes 30 to 90 minutes.
 
 Install the APK with:
 ```
-adb install -r app/build/outputs/apk/release/black-<version>-quest-arm64-v8a-release.apk
+adb install -r app/build/outputs/apk/release/black-vr-<version>-quest-arm64-v8a-release.apk
 ```
 
 ## Credits

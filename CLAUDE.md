@@ -17,10 +17,10 @@ Everything runs on Windows. Requirements: Visual Studio 2022 C++ tools, plus And
   4. Writes the `[symbols]` table into `config/game.toml` with `xbe_symbols`, only if the file doesn't have one yet.
   5. Runs `xbe_recomp config/game.toml --xdk <sdk>/xdk` → `generated/game/`.
   6. Runs `gradlew.bat assembleRelease`.
-- To rebuild only the APK after editing host code (no re-recompile): `gradlew.bat assembleRelease`. Output: `app/build/outputs/apk/release/black-<version>-quest-arm64-v8a-release.apk`, signed with the debug key.
+- To rebuild only the APK after editing host code (no re-recompile): `gradlew.bat assembleRelease`. Output: `app/build/outputs/apk/release/black-vr-<version>-quest-arm64-v8a-release.apk`, signed with the debug key.
 - After editing `config/game.toml` (hooks, symbols, ABI, partitions), the recompile step has to run again. Run `build.bat`, or run the two `out/build/android-tools` commands by hand.
 - `gradlew.bat assembleDebug` still builds the native code as Release: unoptimized recompiled code is too slow to run.
-- Install: `adb install -r app/build/outputs/apk/release/black-<version>-quest-arm64-v8a-release.apk`. On the device, settings (`black.toml`, `android.toml`, `layout.toml`), saves (`hdd`), logs and the shader cache are in `Android/data/com.bassquake.black/files`.
+- Install: `adb install -r app/build/outputs/apk/release/black-vr-<version>-quest-arm64-v8a-release.apk`. On the device, settings (`black.toml`, `android.toml`, `layout.toml`), saves (`hdd`), logs and the shader cache are in `Android/data/com.bassquake.black/files`.
 - The first native build compiles 64 partitions of recompiled code and takes 30–90 minutes.
 - `-PxbeGenerated=<dir> -PxbeImage=<file>` makes Gradle build recompiled code from somewhere other than `generated/game`.
 
