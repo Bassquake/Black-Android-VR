@@ -259,7 +259,7 @@ enum RowId { kRenderResolution, kMaxFps, kVsync, kFpsCounter, kAniso, kReloadBlu
              kCheckUpdates, kTouchSensitivity, kLeftDeadzone, kRightDeadzone, kLeftSensitivity, kRightSensitivity,
              kScreenFilter, kGyroInvertX, kGyroInvertY, kUnlockLevels, kUnlockBlackOps, kTouchSkin, kCredit, kBloom,
              kFog, kAntiAliasing, kHdr, kEsp, kAimbot, kTouchStick, kDynamicRes, kDynamicTarget, kDynamicMin,
-             kDynamicMax, kDynamicHold, kAutoUpdate, kHeadsetResolution, kHeadShake, kLeftHand };
+             kDynamicMax, kDynamicHold, kAutoUpdate, kHeadsetResolution, kHeadShake, kLeftHand, kHeadsetRefresh };
 
 using rows::Kind;
 using rows::Row;
@@ -270,6 +270,7 @@ constexpr Row kGraphicsRows[] = {
     {Kind::Value, kRenderResolution, "RENDER RESOLUTION"},
 #ifdef BLACK_VR
     {Kind::Value, kHeadsetResolution, "HEADSET RESOLUTION"},
+    {Kind::Value, kHeadsetRefresh, "HEADSET REFRESH RATE"},
 #endif
     {Kind::Value, kFov, "FIELD OF VIEW"},
     {Kind::Value, kViewmodelFov, "VIEWMODEL FIELD OF VIEW"},
@@ -446,7 +447,7 @@ void FovText(uint32_t fov, char (&text)[64]) {
 }
 
 // the dynamic resolution's frame rates to hold: 72 the Quest's own refresh
-constexpr uint32_t kDynamicTargets[] = {30, 45, 60, 72, 90, 120};
+constexpr uint32_t kDynamicTargets[] = {30, 45, 60, 72, 80, 90, 120};
 
 // a resolution as percent of the screen's and its pixels
 void PercentText(uint32_t percent, char (&text)[64]) {
@@ -465,6 +466,16 @@ bool StepDisplayRow(int id, int step, Settings& s, char (&text)[64]) {
             return true;
         }
 #ifdef BLACK_VR
+        case kHeadsetRefresh: {
+            // the display's refresh, at once; the dynamic resolution holds the frame rate to it
+            constexpr uint32_t kRates[] = {72, 80, 90};
+            if (step) {
+                o.headset_refresh = kRates[StepTable(kRates, o.headset_refresh, step)];
+                o.dynamic_target_fps = o.headset_refresh;
+            }
+            std::snprintf(text, sizeof(text), "%u HZ", kRates[StepTable(kRates, o.headset_refresh, 0)]);
+            return true;
+        }
         case kHeadsetResolution: {
             // the eye images, 50% to 200% of the headset's recommended size in steps of 10; they are made as the
             // session starts, so a change shows after a restart

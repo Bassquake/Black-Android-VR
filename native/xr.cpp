@@ -61,6 +61,9 @@ Frame g_frame;            // what this frame draws into
 bool g_drawn = false;     // the screen's image holds a frame: until then no layer is shown
 XrTime g_display_time = 0;
 XrDuration g_period = 13'888'889;  // 72 Hz, until the runtime says
+bool g_refresh_ext = false;         // XR_FB_display_refresh_rate
+std::vector<float> g_rates;         // the display's refresh rates
+float g_rate_asked = 0;             // the rate last asked for (ApplyRefresh)
 std::atomic<XrTime> g_latest_time{0};  // g_display_time for the game thread
 
 // head aim: the head's space; on the render thread, the head's yaw and pitch (radians, OpenXR's: yaw left, pitch
@@ -197,7 +200,15 @@ bool CreateXrInstance() {
     li.applicationContext = activity;
     if (!Check(init(reinterpret_cast<const XrLoaderInitInfoBaseHeaderKHR*>(&li)), "xrInitializeLoaderKHR")) return false;
 
-    const char* exts[] = {XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME, XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME};
+    std::vector<const char*> exts = {XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME, XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME};
+    // the display's refresh rate, where the runtime has it (HEADSET REFRESH RATE)
+    uint32_t count = 0;
+    xrEnumerateInstanceExtensionProperties(nullptr, 0, &count, nullptr);
+    std::vector<XrExtensionProperties> have(count, {XR_TYPE_EXTENSION_PROPERTIES});
+    xrEnumerateInstanceExtensionProperties(nullptr, count, &count, have.data());
+    for (const XrExtensionProperties& e : have)
+        if (std::strcmp(e.extensionName, XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME) == 0) g_refresh_ext = true;
+    if (g_refresh_ext) exts.push_back(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
     XrInstanceCreateInfoAndroidKHR ai{XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR};
     ai.applicationVM = vm;
     ai.applicationActivity = activity;
@@ -205,8 +216,8 @@ bool CreateXrInstance() {
     std::strncpy(ci.applicationInfo.applicationName, "Black", XR_MAX_APPLICATION_NAME_SIZE - 1);
     std::strncpy(ci.applicationInfo.engineName, "XboxXBE-Recomp", XR_MAX_ENGINE_NAME_SIZE - 1);
     ci.applicationInfo.apiVersion = XR_API_VERSION_1_0;  // what every Quest runtime takes
-    ci.enabledExtensionCount = 2;
-    ci.enabledExtensionNames = exts;
+    ci.enabledExtensionCount = uint32_t(exts.size());
+    ci.enabledExtensionNames = exts.data();
     if (!Check(xrCreateInstance(&ci, &g_instance), "xrCreateInstance")) return false;
 
     XrInstanceProperties ip{XR_TYPE_INSTANCE_PROPERTIES};
@@ -867,6 +878,31 @@ void ApplyRumble() {
     }
 }
 
+// the display's refresh rate as the option has it: the nearest the display has, asked for again when it changes
+void ApplyRefresh() {
+    if (!g_refresh_ext || !g_session) return;
+    if (g_rates.empty()) {
+        auto rates = Proc<PFN_xrEnumerateDisplayRefreshRatesFB>("xrEnumerateDisplayRefreshRatesFB");
+        uint32_t n = 0;
+        if (!rates || rates(g_session, 0, &n, nullptr) != XR_SUCCESS || !n) {
+            g_refresh_ext = false;
+            return;
+        }
+        g_rates.resize(n);
+        rates(g_session, n, &n, g_rates.data());
+        std::string list;
+        for (float r : g_rates) list += std::to_string(int(r + 0.5f)) + " ";
+        LOGR("xr: refresh rates %s", list.c_str());
+    }
+    float want = float(game::Opt().headset_refresh), best = g_rates[0];
+    for (float r : g_rates)
+        if (std::fabs(r - want) < std::fabs(best - want)) best = r;
+    if (best == g_rate_asked) return;
+    auto request = Proc<PFN_xrRequestDisplayRefreshRateFB>("xrRequestDisplayRefreshRateFB");
+    if (request && Check(request(g_session, best), "xrRequestDisplayRefreshRateFB")) LOGR("xr: refresh rate %.0f Hz", best);
+    g_rate_asked = best;
+}
+
 void SyncInput() {
     XrActiveActionSet active{g_set, XR_NULL_PATH};
     XrActionsSyncInfo si{XR_TYPE_ACTIONS_SYNC_INFO};
@@ -1033,6 +1069,7 @@ Frame BeginFrame() {
     g_begun = true;
     g_display_time = fs.predictedDisplayTime;
     if (fs.predictedDisplayPeriod > 0) g_period = fs.predictedDisplayPeriod;
+    ApplyRefresh();
     g_latest_time.store(g_display_time);
     SyncInput();
     ApplyRumble();

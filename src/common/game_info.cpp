@@ -96,6 +96,7 @@ const app::GameInfo app::kGame = {
                 {"fog", &game::Opt().fog, nullptr},
                 {"anti_aliasing", nullptr, &game::Opt().anti_aliasing},
                 {"headset_resolution", nullptr, &game::Opt().headset_resolution},
+                {"headset_refresh", nullptr, &game::Opt().headset_refresh},
                 {"head_shake", &game::Opt().head_shake, nullptr},
                 {"left_hand", &game::Opt().left_hand, nullptr},
                 {"vibration_defaulted", &game::Opt().vibration_defaulted, nullptr},

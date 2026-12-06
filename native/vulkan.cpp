@@ -1387,6 +1387,7 @@ private:
     Target* draw_ds_ = nullptr;
     uint32_t guest_w_ = 640, guest_h_ = 480;
     float scale_ = 1.0f;
+    float scale_x_ = 1.0f;  // across: scale_, or in play in the headset the eye's narrower width (SceneScaleX)
     Assembled asm_;
     std::unordered_map<uint32_t, Late> late_;
     std::mutex late_lock_;
@@ -1435,7 +1436,7 @@ bool VulkanBackend::Init(uint32_t width, uint32_t height) {
         return false;
     Begin();
     ui_ = InitUi();
-    scale_ = app::RenderScale(guest_h_);
+    scale_ = scale_x_ = app::RenderScale(guest_h_);
     LOGI("vulkan: %ux%u guest, %ux%u screen, render scale %.3f", width, height, swap_extent_.width,
          swap_extent_.height, scale_);
     return true;
@@ -2678,7 +2679,7 @@ Target* VulkanBackend::EnsureTarget(const Surface& s, bool depth) {
     t.depth = depth;
     t.gw = gw;
     t.gh = gh;
-    t.w = std::max(1u, uint32_t(std::lround(gw * scale_)));
+    t.w = std::max(1u, uint32_t(std::lround(gw * scale_x_)));
     t.h = std::max(1u, uint32_t(std::lround(gh * scale_)));
     VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                               (depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT);
@@ -2825,7 +2826,7 @@ bool VulkanBackend::Shrink(Image& src, uint32_t w, uint32_t h, Image& down, uint
 Image* VulkanBackend::CopySource(Target& t, Image& down) {
     if (t.depth) return nullptr;
     if (t.w != t.gw || t.h != t.gh) {
-        uint32_t taps = uint32_t(std::ceil(float(t.w) / t.gw - 1e-3f));
+        uint32_t taps = uint32_t(std::ceil(std::max(float(t.w) / t.gw, float(t.h) / t.gh) - 1e-3f));
         return Shrink(t.img, t.gw, t.gh, down, std::max(taps, 1u)) ? &down : nullptr;
     }
     Transition(t.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
@@ -2895,7 +2896,7 @@ VkImageView VulkanBackend::BindTargetTexture(const State& s, int stage, const Te
     }
     info.kind = kTex2D;
     Target* rt = draw_rt_;
-    float k = float(t.w) / (t.gw * stages.k[stage]);
+    float k = float(t.h) / (t.gh * stages.k[stage]);  // the height's: across can be narrower in the headset
     bool blur = rt && t.gw < guest_w_ && rt->gw < guest_w_;
     if (!t.depth && box && k > kUpscaledMin && rt && rt != &t && (blur || t.gw > rt->gw || t.gh > rt->gh)) {
         stages.wide[stage] = k;
@@ -3403,14 +3404,14 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
     Target& bt = draw_rt_ ? *draw_rt_ : *draw_ds_;
     float W = float(bt.w), H = float(bt.h);
     SetViewport(0, 0, W, H);
-    float sc = W / size.w;
-    int32_t x0 = int32_t(s.viewport.x * sc), y0 = int32_t(s.viewport.y * sc);
-    int32_t x1 = int32_t((s.viewport.x + s.viewport.w) * sc), y1 = int32_t((s.viewport.y + s.viewport.h) * sc);
+    float sx = W / size.w, sy = H / size.h;
+    int32_t x0 = int32_t(s.viewport.x * sx), y0 = int32_t(s.viewport.y * sy);
+    int32_t x1 = int32_t((s.viewport.x + s.viewport.w) * sx), y1 = int32_t((s.viewport.y + s.viewport.h) * sy);
     if (s.scissor_count) {
-        x0 = std::max(x0, int32_t(s.scissors[0] * sc));
-        y0 = std::max(y0, int32_t(s.scissors[1] * sc));
-        x1 = std::min(x1, int32_t(s.scissors[2] * sc));
-        y1 = std::min(y1, int32_t(s.scissors[3] * sc));
+        x0 = std::max(x0, int32_t(s.scissors[0] * sx));
+        y0 = std::max(y0, int32_t(s.scissors[1] * sy));
+        x1 = std::min(x1, int32_t(s.scissors[2] * sx));
+        y1 = std::min(y1, int32_t(s.scissors[3] * sy));
     }
     SetScissor(std::clamp(x0, 0, int32_t(W)), std::clamp(y0, 0, int32_t(H)), std::clamp(x1, 0, int32_t(W)),
                std::clamp(y1, 0, int32_t(H)));
@@ -3428,9 +3429,9 @@ void VulkanBackend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t
 }
 
 VkRect2D ScaledRect(const Target& t, int x0, int y0, int x1, int y1) {
-    float sc = float(t.w) / t.gw;
-    int32_t l = std::clamp(int32_t(x0 * sc), 0, int32_t(t.w)), tp = std::clamp(int32_t(y0 * sc), 0, int32_t(t.h));
-    int32_t r = std::clamp(int32_t(x1 * sc), 0, int32_t(t.w)), b = std::clamp(int32_t(y1 * sc), 0, int32_t(t.h));
+    float sx = float(t.w) / t.gw, sy = float(t.h) / t.gh;
+    int32_t l = std::clamp(int32_t(x0 * sx), 0, int32_t(t.w)), tp = std::clamp(int32_t(y0 * sy), 0, int32_t(t.h));
+    int32_t r = std::clamp(int32_t(x1 * sx), 0, int32_t(t.w)), b = std::clamp(int32_t(y1 * sy), 0, int32_t(t.h));
     return {{l, tp}, {uint32_t(std::max(r - l, 0)), uint32_t(std::max(b - tp, 0))}};
 }
 
@@ -3494,7 +3495,7 @@ void VulkanBackend::Copy(const Surface& src, const Surface& dst, uint32_t count,
     if (!dst_t || !src_t || src_t == dst_t) return;
     Transition(src_t->img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     Transition(dst_t->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    float dst_scale = float(dst_t->w) / dst_t->gw;
+    float dst_sx = float(dst_t->w) / dst_t->gw, dst_sy = float(dst_t->h) / dst_t->gh;
     bool listed = count && src_rects;
     uint32_t n = listed ? count : 1;
     std::vector<VkImageCopy> regions;
@@ -3502,17 +3503,17 @@ void VulkanBackend::Copy(const Surface& src, const Surface& dst, uint32_t count,
         uint32_t l = 0, t = 0, r = std::min(src_t->w, dst_t->w), b = std::min(src_t->h, dst_t->h), dx = 0, dy = 0;
         if (listed) {
             GuestRect g = ReadGuestRect(src_rects, i);
-            l = ScaleUnsigned(g.left, dst_scale);
-            t = ScaleUnsigned(g.top, dst_scale);
-            r = std::min(ScaleUnsigned(g.right, dst_scale), src_t->w);
-            b = std::min(ScaleUnsigned(g.bottom, dst_scale), src_t->h);
+            l = ScaleUnsigned(g.left, dst_sx);
+            t = ScaleUnsigned(g.top, dst_sy);
+            r = std::min(ScaleUnsigned(g.right, dst_sx), src_t->w);
+            b = std::min(ScaleUnsigned(g.bottom, dst_sy), src_t->h);
             dx = l;
             dy = t;
             if (dst_points) {
                 int32_t px, py;
                 ReadGuestPoint(dst_points, i, px, py);
-                dx = ScaleUnsigned(px, dst_scale);
-                dy = ScaleUnsigned(py, dst_scale);
+                dx = ScaleUnsigned(px, dst_sx);
+                dy = ScaleUnsigned(py, dst_sy);
             }
         }
         if (r <= l || b <= t || dx >= dst_t->w || dy >= dst_t->h) continue;
@@ -3821,9 +3822,18 @@ void VulkanBackend::ReleaseOldTextures() {
     }
 }
 
+// in play in the headset the scene is stretched across the eye's image, narrower than the game's 4:3: drawn no wider
+// than the eye shows it (a 1440 wide eye took a 2112 wide scene, a third of its pixels lost to the squeeze)
+float SceneScaleX(float scale, uint32_t guest_w) {
+    if (!xr::kEnabled || !xr::InPlay() || !guest_w) return scale;
+    VkExtent2D eye = xr::EyeExtent();
+    float across = float(eye.width) * (dynres::Percent() / 100.0f) * (game::Opt().anti_aliasing == 2 ? 2.0f : 1.0f);
+    return eye.width ? std::clamp(across / guest_w, 0.1f, scale) : scale;
+}
+
 void VulkanBackend::ApplySettings() {
-    float want = app::RenderScale(guest_h_);
-    if (std::fabs(want - scale_) <= 1e-4f) return;
+    float want = app::RenderScale(guest_h_), want_x = SceneScaleX(want, guest_w_);
+    if (std::fabs(want - scale_) <= 1e-4f && std::fabs(want_x - scale_x_) <= 1e-4f) return;
     Submit(true, false);
     for (auto& [key, t] : targets_) {
         Retire(t.img);
@@ -3832,7 +3842,8 @@ void VulkanBackend::ApplySettings() {
     targets_.clear();
     draw_rt_ = draw_ds_ = nullptr;
     scale_ = want;
-    LOGI("vulkan: render scale %.3f", scale_);
+    scale_x_ = want_x;
+    LOGR("vulkan: render scale %.3f, %.3f across", scale_, scale_x_);
 }
 
 void VulkanBackend::SavePipelineCache() {
@@ -3931,7 +3942,7 @@ void VulkanBackend::LogPerf() {
     perf_frames_++;
     double el = std::chrono::duration<double>(now - perf_t_).count();
     if (el < 2.0) return;
-    uint32_t rw = uint32_t(guest_w_ * scale_), rh = uint32_t(guest_h_ * scale_);
+    uint32_t rw = uint32_t(guest_w_ * scale_x_), rh = uint32_t(guest_h_ * scale_);
     VkExtent2D eye = xr::EyeExtent();
     char gpu[64] = "no GPU time";
     if (timing_ && perf_gpu_n_)

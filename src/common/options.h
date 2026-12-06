@@ -31,6 +31,7 @@ struct Options {
     bool fog = true;
     // the headset (the quest flavor): its eye images, percent of the size it recommends, from the next start
     uint32_t headset_resolution = kHeadsetDefaults ? 130 : 100;
+    uint32_t headset_refresh = 72;  // the headset's display, Hz: 72, 80 or 90 (the nearest it has)
     // the headset: the game's Vibration (a profile's own setting, Off as the game starts one) turned On once, at
     // the first profile the headset loads; what the player picks after is theirs
     bool vibration_defaulted = !kHeadsetDefaults;
